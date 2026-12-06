@@ -7,7 +7,7 @@ from typing import Protocol
 
 from ..models import Commit
 from ..presets.moss import MossResult
-from .transport import MossOptions, MossUnavailable
+from .transport import MossBatchRejected, MossOptions, MossUnavailable
 
 
 DEFAULT_GLOBS = ("*.c", "*.cc", "*.cpp", "*.h", "*.hpp")
@@ -56,12 +56,18 @@ class MossComparison:
     ) -> Iterator[tuple[tuple[int, int], MossResult]]:
         """Хранить максимум одну пачку пар в памяти и выдавать результат сразу."""
         indexes = sorted(submissions)
+        unavailable: MossResult | None = None
         for block in self._blocks(indexes):
             candidates = {key for key in block if eligible(key)}
             output: dict[tuple[int, int], MossResult] = {}
-            self._compare_batch(submissions, candidates, output)
+            if unavailable is None:
+                try:
+                    self._compare_batch(submissions, candidates, output)
+                except MossUnavailable as error:
+                    unavailable = MossResult(0, 0, 0, False, str(error))
+            fallback = unavailable or MossResult(0, 0, 0, False)
             for pair in sorted(candidates):
-                yield pair, output.get(pair, MossResult(0, 0, 0, False))
+                yield pair, output.get(pair, fallback)
 
     def _blocks(self, indexes: list[int]) -> Iterator[Iterator[tuple[int, int]]]:
         if len(indexes) <= self.batch_size:
@@ -83,7 +89,7 @@ class MossComparison:
         inputs = {index: submissions[index] for index in sorted({i for pair in candidates for i in pair})}
         try:
             matches = self.transport.compare(inputs, self.options)
-        except MossUnavailable as error:
+        except MossBatchRejected as error:
             if len(inputs) <= 2:
                 for pair in candidates:
                     output[pair] = MossResult(0, 0, 0, False, str(error))

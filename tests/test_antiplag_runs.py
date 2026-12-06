@@ -17,7 +17,7 @@ from manytask.antiplag.evaluation import Evaluation
 from manytask.antiplag.local import local_app
 from manytask.antiplag.models import AddedLine, Commit, Job
 from manytask.antiplag.moss import MossComparison
-from manytask.antiplag.moss.transport import MossOptions, MossUnavailable, ReportParser
+from manytask.antiplag.moss.transport import MossBatchRejected, MossOptions, MossUnavailable, ReportParser
 from manytask.antiplag.presets.moss import MossResult
 from manytask.antiplag.presets.speed import lines_per_minute
 from manytask.antiplag.python_rules import PythonRules
@@ -263,7 +263,7 @@ def test_moss_sends_one_batch_for_50_and_recovers_partial_failures():
         def compare(self, submissions, options):
             self.counts.append(len(submissions))
             if 0 in submissions and 1 in submissions:
-                raise MossUnavailable("unavailable pair")
+                raise MossBatchRejected("unavailable pair")
             return {(3, 2): MossResult(55, 42, 17)} if {2, 3} <= submissions.keys() else {}
 
     transport = Transport()
@@ -275,6 +275,74 @@ def test_moss_sends_one_batch_for_50_and_recovers_partial_failures():
     assert transport.counts[0] == 50 and transport.counts.count(50) == 1
     assert results[(0, 1)].error == "unavailable pair"
     assert results[(2, 3)].left_percent == 42
+
+
+def test_moss_provider_outage_stops_requests_for_the_rest_of_the_run():
+    from itertools import combinations
+
+    calls = []
+
+    class Transport:
+        def compare(self, submissions, options):
+            calls.append(len(submissions))
+            if len(calls) == 1:
+                return {(0, 1): MossResult(95, 92, 40)}
+            raise MossUnavailable("provider offline")
+
+    inputs = dict.fromkeys(range(51), "synthetic input")
+    pairs = set(combinations(inputs, 2))
+    results = MossComparison(Transport(), MossOptions()).compare(inputs, pairs)
+    assert calls == [25, 50]
+    assert results[(0, 1)].left_percent == 95
+    assert (0, 2) not in results
+    assert results[(0, 50)].error == results[(49, 50)].error == "provider offline"
+
+
+def test_stanford_batch_limit_retries_accounts_before_splitting(monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    from manytask.antiplag.moss import transport
+
+    sizes = []
+
+    @contextmanager
+    def connect(*_args, **_kwargs):
+        response = b"Error: too many files\n" if len(sizes) < 2 else b"http://moss.stanford.edu/results/7/123456/\n"
+        connection = Mock()
+        connection.makefile.return_value = io.BytesIO(b"yes\n" + response)
+        try:
+            yield connection
+        finally:
+            sizes.append(sum(call.args[0].startswith(b"file ") for call in connection.sendall.call_args_list))
+
+    monkeypatch.setattr(transport.socket, "create_connection", connect)
+    monkeypatch.setattr(transport, "report_results", lambda _: ({(0, 1): MossResult(95, 92, 40)}, ""))
+    service = MossComparison(transport.StanfordMoss((123, 456)), MossOptions())
+    report = service.compare({0: "left", 1: "right", 2: "control"}, {(0, 1), (0, 2), (1, 2)})
+    assert sizes == [3, 3, 2, 2, 2]
+    assert report[(0, 1)].left_percent == 95
+
+
+def test_moss_does_not_resubmit_when_an_accepted_report_is_unavailable(monkeypatch):
+    from manytask.antiplag.moss import transport
+
+    submissions = []
+
+    def send(account_id, *_):
+        submissions.append(account_id)
+        return "http://moss.stanford.edu/results/7/123456/"
+
+    def fetch(_):
+        raise MossUnavailable("report unavailable")
+
+    monkeypatch.setattr(transport.StanfordMoss, "send", staticmethod(send))
+    monkeypatch.setattr(transport, "report_results", fetch)
+    provider = transport.StanfordMoss((123, 456))
+    for _ in range(2):
+        with pytest.raises(MossUnavailable, match="report unavailable"):
+            provider.compare({0: "left", 1: "right"}, MossOptions())
+    assert submissions == [123]
 
 
 def test_moss_allowlist_prevents_transport_from_receiving_other_files():

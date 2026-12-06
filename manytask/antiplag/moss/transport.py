@@ -19,6 +19,7 @@ HOST = "moss.stanford.edu"
 PORT = 7690
 ALIAS = re.compile(r"submission_(\d+)\s*\((\d+)%\)")
 RESULT_PATH = re.compile(r"/results/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:/|\.html)?")
+BATCH_LIMIT = re.compile(r"\b(?:too many (?:files|submissions)|(?:batch|submission) (?:is )?too large)\b", re.I)
 LANGUAGES = frozenset(
     "c cc java ml pascal ada lisp scheme haskell fortran ascii vhdl perl matlab python mips "
     "prolog spice vb csharp modula2 a8086 javascript plsql".split()
@@ -33,7 +34,11 @@ class MossOptions:
 
 
 class MossUnavailable(ValueError):
-    """Провайдер не смог обработать запрос."""
+    """Провайдер недоступен для текущего запуска."""
+
+
+class MossBatchRejected(ValueError):
+    """Провайдер отклонил конкретную пачку, которую можно уменьшить."""
 
 
 class ReportParser(HTMLParser):
@@ -153,25 +158,42 @@ class StanfordMoss:
         self.account_ids = account_ids
         self.artifacts = artifacts
         self._next_account = 0
+        self._unavailable: str | None = None
 
     def compare(self, submissions: dict[int, str], options: MossOptions) -> dict[tuple[int, int], MossResult]:
         if options.language not in LANGUAGES or not 1 <= options.ignore_limit <= 1_000_000:
             raise ValueError("Недопустимый язык или лимит MOSS")
+        if self._unavailable is not None:
+            raise MossUnavailable(self._unavailable)
         batch = self._record_batch(submissions, options)
-        for account_id in self._accounts_for_batch():
+        url = self._submit(submissions, options)
+        try:
+            matches, report = report_results(url)
+        except MossUnavailable as error:
+            self._unavailable = str(error)
+            raise
+        if batch is None:
+            return matches
+        self._record_report(batch, url, report, {result.detail for result in matches.values()})
+        return {
+            (left, right): replace(result, batch=batch.name, left_alias=left, right_alias=right)
+            for (left, right), result in matches.items()
+        }
+
+    def _submit(self, submissions: dict[int, str], options: MossOptions) -> str:
+        accounts = self._accounts_for_batch()
+        rejected = 0
+        for account_id in accounts:
             try:
-                url = report_address(self.send(account_id, submissions, options))
-                matches, report = report_results(url)
+                return report_address(self.send(account_id, submissions, options))
+            except MossBatchRejected:
+                rejected += 1
             except (OSError, MossUnavailable):
                 continue
-            if batch is None:
-                return matches
-            self._record_report(batch, url, report, {result.detail for result in matches.values()})
-            return {
-                (left, right): replace(result, batch=batch.name, left_alias=left, right_alias=right)
-                for (left, right), result in matches.items()
-            }
-        raise MossUnavailable("Аккаунты MOSS не смогли обработать пачку")
+        if accounts and rejected == len(accounts):
+            raise MossBatchRejected("Сервер MOSS отклонил размер пачки")
+        self._unavailable = "Аккаунты MOSS не смогли обработать пачку"
+        raise MossUnavailable(self._unavailable)
 
     def _accounts_for_batch(self) -> tuple[int, ...]:
         if not self.account_ids:
@@ -222,4 +244,6 @@ class StanfordMoss:
                 connection.sendall(b"query 0 Manytask\n")
                 result = response.readline(4096).strip().decode("ascii", errors="replace")
                 connection.sendall(b"end\n")
+                if BATCH_LIMIT.search(result):
+                    raise MossBatchRejected("Сервер MOSS отклонил размер пачки")
                 return result
