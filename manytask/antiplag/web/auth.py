@@ -4,9 +4,26 @@ import secrets
 
 from flask import Response, abort, g, request, session
 
-from ...web import current_course_admin
+from ...web import valid_session
 from ..delivery.archive import MAX_ARCHIVE_BYTES
 from . import bp, course
+
+
+def current_admin() -> str | None:
+    identity = session.get("gitlab")
+    if not isinstance(identity, dict) or identity.get("course_admin") is not True:
+        return None
+    user_id, username = identity.get("user_id"), identity.get("username")
+    if type(user_id) is not int or not isinstance(username, str) or not username:
+        return None
+    if not isinstance(identity.get("version"), (int, float)) or not valid_session(session):
+        return None
+    return username if course().gitlab_api.is_course_admin(user_id) else None
+
+
+@bp.app_template_global()
+def antiplag_available() -> bool:
+    return current_admin() is not None
 
 
 def csrf() -> str:
@@ -19,7 +36,7 @@ def csrf() -> str:
 
 @bp.before_request
 def admin_guard() -> None:
-    g.antiplag_admin = current_course_admin(course())
+    g.antiplag_admin = current_admin()
     if g.antiplag_admin is None:
         abort(403)
     if request.method == "POST":

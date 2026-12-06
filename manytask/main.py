@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 from flask import Flask
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import course, gdoc, glab, local_config, read_only, solutions
+from . import course, gdoc, glab, local_config, solutions
 
 
 load_dotenv("../.env")  # take environment variables from .env.
@@ -25,39 +25,11 @@ class CustomFlask(Flask):
     app_config: local_config.LocalConfig  # TODO: check if we need it
 
 
-def create_scoreboard(config: local_config.LocalConfig, cache: FileSystemCache) -> gdoc.GoogleDocApi | None:
-    if os.environ.get("MANYTASK_READ_ONLY_COURSE"):
-        return None
-    credentials = base64.decodebytes(config.gdoc_account_credentials_base64.encode())
-    return gdoc.GoogleDocApi(
-        base_url=config.gdoc_url,
-        gdoc_credentials=json.loads(credentials),
-        public_worksheet_id=config.gdoc_spreadsheet_id,
-        public_scoreboard_sheet=int(config.gdoc_scoreboard_sheet),
-        cache=cache,
-    )
-
-
-def configure_read_only(app: CustomFlask, path: str) -> None:
-    app.config.update(
-        MANYTASK_READ_ONLY=True,
-        MANYTASK_STUDENTS_URL=os.environ.get("MANYTASK_STUDENTS_URL"),
-        SESSION_COOKIE_NAME="manytask_mirror_session",
-        SESSION_COOKIE_SECURE=True,
-        SESSION_COOKIE_SAMESITE="Lax",
-    )
-    read_only.load_course(app.course, path)
-    app.before_request(read_only.prevent_course_writes)
-
-
 def create_app(*, debug: bool | None = None, test: bool = False) -> CustomFlask:
     app = CustomFlask(__name__)
 
     if debug:
         app.debug = debug
-    mirror_path = os.environ.get("MANYTASK_READ_ONLY_COURSE")
-    if mirror_path and app.debug:
-        raise RuntimeError("The read-only mirror requires Flask debug mode to be disabled")
 
     # configuration
     if app.debug:
@@ -167,7 +139,14 @@ def create_app(*, debug: bool | None = None, test: bool = False) -> CustomFlask:
         course_students_group=app.app_config.gitlab_course_students_group,
         default_branch=app.app_config.gitlab_default_branch,
     )
-    gdoc_api = create_scoreboard(app.app_config, cache)
+    _gdoc_credentials_string = base64.decodebytes(app.app_config.gdoc_account_credentials_base64.encode())
+    gdoc_api = gdoc.GoogleDocApi(
+        base_url=app.app_config.gdoc_url,
+        gdoc_credentials=json.loads(_gdoc_credentials_string),
+        public_worksheet_id=app.app_config.gdoc_spreadsheet_id,
+        public_scoreboard_sheet=int(app.app_config.gdoc_scoreboard_sheet),
+        cache=cache,
+    )
     solutions_api = solutions.SolutionsApi(
         base_folder=(".tmp/solution" if app.debug else os.environ.get("SOLUTIONS_DIR", "/solutions")),
     )
@@ -207,9 +186,6 @@ def create_app(*, debug: bool | None = None, test: bool = False) -> CustomFlask:
     app.register_blueprint(antiplag_bp)
 
     logger = logging.getLogger(__name__)
-
-    if mirror_path:
-        configure_read_only(app, mirror_path)
 
     # debug updates
     if app.course.debug:

@@ -37,7 +37,6 @@ class LocalConfig:
 
     @classmethod
     def from_env(cls) -> LocalConfig:
-        mirror = bool(os.environ.get("MANYTASK_READ_ONLY_COURSE"))
         return cls(
             # tokens
             registration_secret=os.environ["REGISTRATION_SECRET"],
@@ -59,10 +58,10 @@ class LocalConfig:
             gitlab_client_secret=os.environ["GITLAB_CLIENT_SECRET"],
             # google sheets (credentials base64 encoded json)
             gdoc_url=os.environ.get("GDOC_URL", "https://docs.google.com"),
-            gdoc_account_credentials_base64="" if mirror else os.environ["GDOC_ACCOUNT_CREDENTIALS_BASE64"],
+            gdoc_account_credentials_base64=os.environ["GDOC_ACCOUNT_CREDENTIALS_BASE64"],
             # google public sheet
-            gdoc_spreadsheet_id="" if mirror else os.environ["GDOC_SPREADSHEET_ID"],
-            gdoc_scoreboard_sheet=0 if mirror else int(os.environ.get("GDOC_SCOREBOARD_SHEET", 0)),
+            gdoc_spreadsheet_id=os.environ["GDOC_SPREADSHEET_ID"],
+            gdoc_scoreboard_sheet=int(os.environ.get("GDOC_SCOREBOARD_SHEET", 0)),
             show_allscores=os.environ.get("SHOW_ALLSCORES", "True").lower() in ("true", "1", "yes"),
         )
 

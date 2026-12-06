@@ -148,10 +148,6 @@
     }
 </style>
 
-{% if not scores_available %}
-    <p class="text-body-secondary mx-3">Оценки на тестовом стенде недоступны.</p>
-{% endif %}
-
 {% for group in current_course.config.get_groups(enabled=True, started=True)[::-1] %}
     {% set total_group_score = group.tasks | rejectattr('is_bonus') | map(attribute='score') | sum %}
     {% set solved_group_scores = [] %}
@@ -164,9 +160,7 @@
         <div class="d-block d-sm-flex justify-content-between align-items-start">
             <div class="d-block flex-column align-items-start">
                 <span class="fs-2 mb-0">{{ group.name }}</span>
-                {% if scores_available %}
-                    <span class="score fs-6 d-none d-sm-block">Score: {{ solved_group_score }}/{{ total_group_score }}</span>
-                {% endif %}
+                <span class="score fs-6 d-none d-sm-block">Score: {{ solved_group_score }}/{{ total_group_score }}</span>
             </div>
             <div class="d-flex flex-column align-items-end mt-2">
                 {% for percent, deadline in group.get_percents_before_deadline().items() %}
@@ -210,7 +204,7 @@
                 <div class="assignment rounded {{ task_tag }}" style="position: relative">
                     <a href="{{ task_link }}" class="d-flex flex-column align-items-center justify-content-center">
                         <span class="fs-5 name">{{ task.name }}</span>
-                        <span class="fs-1 fw-bold score">{{ scores.get(task.name, '0') if scores_available else '—' }}/{{ task.score }}</span>
+                        <span class="fs-1 fw-bold score">{{ scores.get(task.name, '0') }}/{{ task.score }}</span>
 {#                        {% if not group.hw and demand_multipliers.get(task.name, '-') != '-' and scores.get(task.name, '-') == '-' %}#}
 {#                            <div class="demand">#}
 {#                                <div class="fs-6 stat"><i class="fa-solid fa-bolt"></i>{{ task_stats.get(task.name, '0') }}</div>#}
@@ -219,9 +213,9 @@
 {#                        {% else %}#}
 {#                            <div class="fs-6 stat">{{ task_stats.get(task.name, '0') }}</div>#}
 {#                        {% endif %}#}
-                        <div class="fs-6 stat">{% if task.is_special %}special&nbsp;{% endif %}{% if task.is_bonus %}bonus&nbsp;{% endif %}{% if scores_available %}{{ task_stats.get(task.name, 0)|float|round(2) }}{% endif %}</div>
+                        <div class="fs-6 stat">{% if task.is_special %}special&nbsp;{% endif %}{% if task.is_bonus %}bonus&nbsp;{% endif %}{{ task_stats.get(task.name, 0)|float|round(2) }}</div>
                     </a>
-                    {% if is_course_admin and not config.MANYTASK_READ_ONLY %}
+                    {% if is_course_admin %}
                         <button type="button" onclick="window.open('solutions?task={{ task.name }}')" class="solutions btn btn-outline-warning btn-sm"><i class="fa-solid fa-download"></i></button>
                     {% endif %}
                 </div>

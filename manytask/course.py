@@ -43,7 +43,7 @@ from . import config, gdoc, glab, solutions  # noqa: E402, F401
 class Course:
     def __init__(
         self,
-        googledoc_api: gdoc.GoogleDocApi | None,
+        googledoc_api: gdoc.GoogleDocApi,
         gitlab_api: glab.GitLabApi,
         solutions_api: solutions.SolutionsApi,
         registration_secret: str,
@@ -106,6 +106,4 @@ class Course:
 
     @property
     def rating_table(self) -> "gdoc.RatingTable":
-        if self.googledoc_api is None:
-            raise RuntimeError("The course does not have a score sheet")
         return self.googledoc_api.fetch_rating_table()

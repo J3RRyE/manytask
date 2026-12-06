@@ -43,7 +43,7 @@ services:
             - /var/run/docker.sock:/var/run/docker.sock:ro
 
     manytask:
-        image: ${MANYTASK_IMAGE:-manytask/manytask:latest}
+        image: manytask/manytask:latest  # set SPECIFIC version you'll use
         container_name: manytask
         restart: always
         expose:
@@ -59,7 +59,7 @@ services:
             - antiplag:/app/.antiplag
 
     antiplag-worker:
-        image: ${MANYTASK_IMAGE:-manytask/manytask:latest}
+        image: manytask/manytask:latest
         restart: always
         env_file: .env
         command: ["python", "-m", "manytask.antiplag.worker"]

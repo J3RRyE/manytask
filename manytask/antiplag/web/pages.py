@@ -76,11 +76,17 @@ def type_fields() -> dict[str, list[tuple[str, str, str]]]:
     }
 
 
+def task_paths(masks: object) -> tuple[str, ...]:
+    if not isinstance(masks, list) or not all(isinstance(mask, str) for mask in masks):
+        return ()
+    return tuple(masks)
+
+
 def tasks() -> dict[str, tuple[str, ...]]:
     loaded = course().config
     if not loaded:
         return {}
-    return {item.name: tuple(item.allow_change) for group in loaded.deadlines.schedule for item in group.tasks}
+    return {item.name: task_paths(item.allow_change) for group in loaded.deadlines.schedule for item in group.tasks}
 
 
 def render(section_name: str, template: str, **context: Any) -> str:
