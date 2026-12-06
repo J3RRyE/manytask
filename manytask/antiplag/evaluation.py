@@ -1,13 +1,14 @@
 """Подготовка правил и поток вычислений для одного запуска."""
 
 from collections.abc import Iterator, Mapping
-from dataclasses import asdict, dataclass, is_dataclass, replace
+from dataclasses import asdict, dataclass, fields, is_dataclass, replace
 from datetime import datetime
 from json import dumps
 from typing import Any
 
 from .catalog import PRESETS, moss
 from .comparison import candidates, pair_selection
+from .data_types import UserRecord
 from .delivery.base import TaskScope
 from .models import Commit
 from .moss import DEFAULT_GLOBS, DEFAULT_SEPARATOR, MossComparison, MossTransport, concatenate
@@ -26,13 +27,15 @@ class Calculation:
 
 
 def public_result(result: Any) -> Any:
-    if is_dataclass(result) and not isinstance(result, type):
+    if is_dataclass(result) and not isinstance(result, (type, UserRecord)):
         return json_value({**asdict(result), "value": getattr(result, "value", None)})
     return json_value(result)
 
 
 def json_value(value: Any) -> Any:
     """Сохранить поддерживаемые Python-значения в стабильной JSON-форме."""
+    if isinstance(value, UserRecord):
+        return {field.name: json_value(getattr(value, field.name)) for field in fields(value)}
     if isinstance(value, datetime):
         return value.isoformat()
     if isinstance(value, Mapping):
@@ -56,7 +59,7 @@ class Evaluation:
         self.spec = spec
         self.transport = transport
         self.moss_scope = TaskScope(spec.task, moss_paths)
-        self.rules = PythonRules(scripts["function"], overrides={"moss": self._direct_moss})
+        self.rules = PythonRules(scripts["function"], overrides={"moss": self._direct_moss}, types=scripts.get("type"))
         for name, script in scripts["filter"].items():
             self.rules.namespace[name] = self.rules.function(script)
         item = PRESETS.get(spec.preset)

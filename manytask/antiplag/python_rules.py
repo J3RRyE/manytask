@@ -6,9 +6,11 @@ import ast
 import builtins
 import keyword
 from collections.abc import Callable, Mapping
+from dataclasses import fields
 from typing import Any
 
 from .catalog import FUNCTIONS
+from .data_types import make_record, record_field
 
 
 SAFE_BUILTINS = {
@@ -109,11 +111,11 @@ def script_name(name: str) -> str:
     return name
 
 
-def validate_tree(tree: ast.AST) -> None:
+def validate_tree(tree: ast.AST, attributes: frozenset[str]) -> None:
     for node in ast.walk(tree):
         if not isinstance(node, SAFE_NODES):
             raise ValueError(f"Конструкция Python недоступна: {type(node).__name__}")
-        if isinstance(node, ast.Attribute) and node.attr not in SAFE_ATTRIBUTES:
+        if isinstance(node, ast.Attribute) and node.attr not in SAFE_ATTRIBUTES and node.attr not in attributes:
             raise ValueError(f"Поле или метод недоступны: {node.attr}")
         if isinstance(node, (ast.Name, ast.arg)):
             name = node.id if isinstance(node, ast.Name) else node.arg
@@ -125,7 +127,7 @@ def validate_tree(tree: ast.AST) -> None:
             raise ValueError("Распаковка словарей недоступна")
 
 
-def script_tree(source: str) -> ast.Module:
+def script_tree(source: str, attributes: frozenset[str]) -> ast.Module:
     if len(source) > 16_000:
         raise ValueError("Слишком длинная функция")
     tree = ast.parse(source, mode="exec")
@@ -138,15 +140,15 @@ def script_tree(source: str) -> ast.Module:
     defaults = [*function.args.defaults, *(node for node in function.args.kw_defaults if node is not None)]
     for default in defaults:
         ast.literal_eval(default)
-    validate_tree(tree)
+    validate_tree(tree, attributes)
     return tree
 
 
-def expression_tree(source: str) -> ast.Expression:
+def expression_tree(source: str, attributes: frozenset[str]) -> ast.Expression:
     if len(source) > 2_000:
         raise ValueError("Слишком длинная формула")
     tree = ast.parse(source.strip(), mode="eval")
-    validate_tree(tree)
+    validate_tree(tree, attributes)
     return tree
 
 
@@ -156,26 +158,56 @@ def strict_bool(value: object) -> bool:
     return value
 
 
+class RecordAttributes(ast.NodeTransformer):
+    """Доступ к новым полям только через конструкторы записей."""
+
+    def __init__(self, names: frozenset[str]):
+        self.names = names - SAFE_ATTRIBUTES
+
+    def visit_Attribute(self, node: ast.Attribute) -> ast.expr:
+        node.value = self.visit(node.value)
+        if node.attr not in self.names:
+            return node
+        call = ast.Call(
+            func=ast.Name(id="_antiplag_field", ctx=ast.Load()),
+            args=[node.value, ast.Constant(node.attr)],
+            keywords=[],
+        )
+        return ast.copy_location(call, node)
+
+
 class PythonRules:
     def __init__(
         self,
         functions: Mapping[str, str],
         *,
         overrides: Mapping[str, Callable[..., Any]] | None = None,
+        types: Mapping[str, str] | None = None,
     ):
-        self.namespace = {"__builtins__": SAFE_BUILTINS, **FUNCTIONS, **(overrides or {})}
+        records = {script_name(name): make_record(name, schema) for name, schema in (types or {}).items()}
+        self.attributes = frozenset(field.name for record in records.values() for field in fields(record))
+        self.namespace = {
+            "__builtins__": SAFE_BUILTINS,
+            "_antiplag_field": record_field,
+            **FUNCTIONS,
+            **(overrides or {}),
+            **records,
+        }
         for name, source in functions.items():
             self.namespace[script_name(name)] = self.function(source)
 
     def function(self, source: str) -> Callable[..., Any]:
-        tree = script_tree(source)
+        tree = ast.fix_missing_locations(RecordAttributes(self.attributes).visit(script_tree(source, self.attributes)))
         local: dict[str, Any] = {}
         code = compile(tree, "<antiplag function>", "exec", flags=__future__.annotations.compiler_flag)
         exec(code, self.namespace, local)
         return local["run"]
 
     def predicate(self, source: str) -> Callable[..., bool]:
-        code = compile(expression_tree(source), "<antiplag condition>", "eval")
+        tree = expression_tree(source, self.attributes)
+        code = compile(
+            ast.fix_missing_locations(RecordAttributes(self.attributes).visit(tree)), "<antiplag condition>", "eval"
+        )
 
         def evaluate(**fields: object) -> bool:
             return strict_bool(eval(code, {**self.namespace, **fields}))

@@ -3,7 +3,7 @@
 import json
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS moss_settings (
     id INTEGER PRIMARY KEY CHECK(id = 1), accounts TEXT NOT NULL
 );
 """
+
+ScriptSnapshot = dict[str, dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,13 @@ def queue_job(row: sqlite3.Row) -> QueueJob:
     data["payload"] = json.loads(data["payload"])
     data["summary"] = json.loads(data["summary"]) if data["summary"] else None
     return QueueJob(**data)
+
+
+def read_scripts(db: sqlite3.Connection) -> ScriptSnapshot:
+    snapshot: ScriptSnapshot = {"function": {}, "preset": {}, "filter": {}, "type": {}}
+    for row in db.execute("SELECT * FROM scripts"):
+        snapshot[row["kind"]][row["name"]] = row["code"]
+    return snapshot
 
 
 class Storage:
@@ -214,8 +223,15 @@ class Storage:
         with self.connect() as db:
             return [dict(row) for row in db.execute("SELECT * FROM scripts WHERE kind=? ORDER BY title", (kind,))]
 
-    def save_script(self, kind: str, name: str, title: str, code: str) -> None:
+    def save_script(
+        self, kind: str, name: str, title: str, code: str, *, validate: Callable[[ScriptSnapshot], None] | None = None
+    ) -> None:
         with self.connect() as db:
+            if validate is not None:
+                db.execute("BEGIN IMMEDIATE")
+                proposed = read_scripts(db)
+                proposed[kind][name] = code
+                validate(proposed)
             row = db.execute(
                 """INSERT INTO scripts(name,kind,title,code) VALUES(?,?,?,?)
                 ON CONFLICT(name) DO UPDATE SET title=excluded.title,code=excluded.code
@@ -229,12 +245,9 @@ class Storage:
         with self.connect() as db:
             db.execute("DELETE FROM scripts WHERE kind=? AND name=?", (kind, name))
 
-    def script_snapshot(self) -> dict[str, dict[str, str]]:
-        snapshot: dict[str, dict[str, str]] = {"function": {}, "preset": {}, "filter": {}}
+    def script_snapshot(self) -> ScriptSnapshot:
         with self.connect() as db:
-            for row in db.execute("SELECT * FROM scripts"):
-                snapshot[row["kind"]][row["name"]] = row["code"]
-        return snapshot
+            return read_scripts(db)
 
     def templates(self) -> dict[str, Any]:
         with self.connect() as db:
