@@ -132,6 +132,67 @@ def test_independent_task_history_has_no_baseline(local_git, tmp_path):
     git(local_git, "commit", "-m", "independent")
     repo, heads = mirror(local_git, tmp_path)
     assert repo.baseline(heads["submit/task"], heads["main"]) is None
+    tip = heads["submit/task"]
+    for default in (heads["main"], tip):
+        (selection,) = repo.selections(
+            TaskScope("task"), branch_pattern="submit/task", tips={"submit/task": [tip]}, default_tip=default
+        )
+        assert selection.sha == tip
+
+
+def test_excludes_template_history_after_first_fast_forward(local_git, tmp_path):
+    task = local_git / "task"
+    task.mkdir()
+    (task / "solution.cpp").write_text("teacher template\n")
+    git(local_git, "add", ".")
+    git(local_git, "commit", "-m", "course release")
+    template = git(local_git, "rev-parse", "HEAD")
+    student = add_solution(local_git)
+    git(local_git, "switch", "main")
+    git(local_git, "merge", "--ff-only", "submit/task")
+    repo, heads = mirror(local_git, tmp_path)
+    (selection,) = repo.selections(
+        TaskScope("task"),
+        branch_pattern="",
+        tips={name: [sha] for name, sha in heads.items()},
+        default_tip=heads["main"],
+        template_revision=template,
+    )
+    assert selection.sha == student
+    original = "a" * 40
+    (archived,) = stash_commits(
+        repo.path,
+        {
+            "project": "group/alice",
+            "heads": heads,
+            "default": heads["main"],
+            "originals": {template: original},
+            "partial": True,
+            "captured_at": "",
+            "id": "test",
+        },
+        TaskScope("task"),
+        "",
+        template_revision=original,
+    )
+    assert archived.sha == student
+
+
+def test_unshared_first_student_commit_is_kept_on_main(local_git, tmp_path):
+    task = local_git / "task"
+    task.mkdir()
+    (task / "solution.cpp").write_text("first student solution\n")
+    git(local_git, "add", ".")
+    git(local_git, "commit", "--amend", "--no-edit")
+    add_solution(local_git)
+    repo, heads = mirror(local_git, tmp_path)
+    (selection,) = repo.selections(
+        TaskScope("task"),
+        branch_pattern="main",
+        tips={name: [sha] for name, sha in heads.items()},
+        default_tip=heads["main"],
+    )
+    assert selection.sha == heads["main"]
 
 
 def test_ftp_nlst_accepts_empty_nested_folders_and_absolute_listings():

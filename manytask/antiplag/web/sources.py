@@ -1,5 +1,7 @@
 """Настройка источников и передача ZIP локальному воркеру."""
 
+import re
+from dataclasses import replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -41,6 +43,13 @@ def update_interval(old: Source | None) -> int | None:
     return interval
 
 
+def template_revision(old: Source | None = None) -> str:
+    value = request.form.get("template_revision", old.template_revision if old else "").strip().lower()
+    if value and not re.fullmatch(r"[a-f0-9]{40}", value):
+        raise ValueError("Введите полный SHA коммита шаблона курса")
+    return value
+
+
 @bp.post("/sources/gitlab")
 def save_gitlab() -> ResponseReturnValue:
     try:
@@ -75,6 +84,7 @@ def save_gitlab() -> ResponseReturnValue:
             branch,
             projects,
             refresh_minutes=update_interval(old),
+            template_revision=template_revision(old),
         )
         refresh = old is None or (token, branch, projects) != (old.token, old.branch, tuple(old.projects))
         store().save_source(source, queue_refresh=refresh)
@@ -137,9 +147,26 @@ def save_stash() -> ResponseReturnValue:
             raise ValueError("Для FTP с логином и паролем используйте FTPS")
         if len(username) > 200 or len(password) > 1024 or any(char in username + password for char in "\r\n\0"):
             raise ValueError("Недопустимые параметры доступа к Stash")
-        source = Source(uuid4().hex, name, "ftp", address, password, username=username)
+        source = Source(
+            uuid4().hex, name, "ftp", address, password, username=username, template_revision=template_revision()
+        )
         store().save_source(source)
         flash("Stash добавлен. Обновление поставлено в очередь.", "success")
+    except ValueError as error:
+        flash(str(error), "danger")
+    return redirect_sources()
+
+
+@bp.post("/sources/<source_id>/stash-template")
+def save_stash_template(source_id: str) -> ResponseReturnValue:
+    try:
+        source = store().source(source_id)
+        if source.kind != "ftp":
+            abort(404)
+        store().save_source(replace(source, template_revision=template_revision(source)), queue_refresh=False)
+        flash("Граница шаблона сохранена.", "success")
+    except LookupError:
+        abort(404)
     except ValueError as error:
         flash(str(error), "danger")
     return redirect_sources()

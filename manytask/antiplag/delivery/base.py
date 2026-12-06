@@ -19,6 +19,7 @@ class Source:
     projects: tuple[str, ...] = ()
     username: str = ""
     refresh_minutes: int | None = None
+    template_revision: str = ""
 
 
 @dataclass(frozen=True)

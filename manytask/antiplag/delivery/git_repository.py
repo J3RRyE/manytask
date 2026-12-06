@@ -142,22 +142,29 @@ class GitRepository:
         tips: dict[str, list[str]],
         default_tip: str | None,
         previous_defaults: tuple[str, ...] = (),
+        template_revision: str = "",
+        shared_root: str = "",
     ) -> Iterator[RevisionSelection]:
         """Собрать историю выбранных веток и сохранить принадлежность коммитов к веткам."""
         from fnmatch import fnmatchcase
 
         membership: dict[str, set[str]] = defaultdict(set)
+        template = template_revision if template_revision and self.contains(f"{template_revision}^{{commit}}") else ""
+        projection_base = template or shared_root
+        excluded = (f"^{projection_base}",) if projection_base else ()
         for branch, versions in sorted(tips.items()):
             if branch_pattern and not fnmatchcase(branch, branch_pattern):
                 continue
             if scope.name and scope.branch_matches(branch):
                 for tip in versions:
-                    revisions = self.task_revisions(tip, default_tip, previous_defaults, scope)
+                    revisions = self.task_revisions(
+                        tip, default_tip, previous_defaults, scope, template=projection_base
+                    )
                     for sha in revisions:
                         membership[sha].add(branch)
             else:
                 paths = ["--", scope.name] if scope.name else []
-                for sha in self.text("rev-list", "--full-history", *versions, *paths).splitlines():
+                for sha in self.text("rev-list", "--full-history", *versions, *excluded, *paths).splitlines():
                     membership[sha].add(branch)
         for sha, branches in membership.items():
             yield RevisionSelection(sha, tuple(sorted(branches)))
@@ -168,6 +175,8 @@ class GitRepository:
         default_tip: str | None,
         previous_defaults: tuple[str, ...],
         scope: TaskScope,
+        *,
+        template: str = "",
     ) -> list[str]:
         baseline = self.baseline(tip, default_tip) if default_tip else None
         if not baseline:
@@ -176,14 +185,17 @@ class GitRepository:
             }
             if observed:
                 baseline = max(observed, key=lambda sha: int(self.text("rev-list", "--count", sha)))
-        if baseline:
-            return self.text("rev-list", "--full-history", tip, f"^{baseline}").splitlines()
+        excluded = [f"^{sha}" for sha in (baseline, template) if sha]
+        if excluded:
+            return self.text("rev-list", "--full-history", tip, *excluded).splitlines()
         shared = (
             self.command("merge-base", tip, default_tip, empty_on_no_match=True).decode().strip() if default_tip else ""
         )
         if shared == tip:
             # При первом импорте уже слитой ветки граница корневых файлов неизвестна.
             roots = self.text("rev-list", "--max-parents=0", tip).splitlines()
+            if roots == [tip]:
+                return roots
             return self.text(
                 "rev-list", "--full-history", tip, *(f"^{root}" for root in roots), "--", scope.name
             ).splitlines()
@@ -368,3 +380,8 @@ class GitFiles(Mapping[str, str]):
 @lru_cache(maxsize=2)
 def git_file_snapshot(repo: GitRepository, sha: str, scope: TaskScope, task_branch: bool) -> dict[str, str]:
     return repo.files(sha, scope, task_branch)
+
+
+@lru_cache(maxsize=4096)
+def first_parent_root(path: Path, tip: str) -> str:
+    return GitRepository(path).text("rev-list", "--first-parent", "--max-parents=0", tip).strip()

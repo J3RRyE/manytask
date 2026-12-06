@@ -91,16 +91,20 @@ def import_bundle(path: Path, folder: Path, student: str) -> dict[str, Any]:
         raise ValueError("Некорректная структура Stash ZIP") from error
 
 
-def stash_commits(folder: Path, data: dict[str, Any], scope: TaskScope, pattern: str) -> Iterator[Commit]:
+def stash_commits(
+    folder: Path, data: dict[str, Any], scope: TaskScope, pattern: str, *, template_revision: str = ""
+) -> Iterator[Commit]:
     """Вернуть архивные ревизии без CI-данных и со ссылкой на происхождение."""
     repo = GitRepository(folder)
     project = Project(0, data["project"], None)
     originals = data["originals"]
+    template = next((raw for raw, original in originals.items() if original == template_revision), template_revision)
     selections = repo.selections(
         scope,
         branch_pattern=pattern,
         tips={name: [sha] for name, sha in data["heads"].items()},
         default_tip=data["default"],
+        template_revision=template,
     )
     for selection in selections:
         commit = repo.commit(selection, scope, project, "https://gitlab.manytask.org", None)

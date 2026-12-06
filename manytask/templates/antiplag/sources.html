@@ -16,6 +16,10 @@
     <label class="form-label d-block">Ветки
         <input class="form-control" name="branch" placeholder="Все ветки" value="{{ source.branch if source else '' }}">
     </label>
+    <label class="form-label d-block">Последний коммит шаблона курса
+        <input class="form-control font-monospace" name="template_revision" maxlength="40"
+               value="{{ source.template_revision if source else '' }}" placeholder="Полный SHA, если известен">
+    </label>
     <label class="form-label d-block">Пути репозиториев
         <textarea class="form-control" rows="2" name="projects">{{ source.projects|join('\n') if source else '' }}</textarea>
         <span class="form-text">Укажите по одному полному пути на строку, если токен читает Git, но не список проектов.</span>
@@ -80,6 +84,17 @@
             </details>
             {% if source.kind == 'gitlab' %}
             <details class="mt-2"><summary>Настроить</summary><div class="mt-2">{{ gitlab_form(source) }}</div></details>
+            {% elif source.kind == 'ftp' %}
+            <details class="mt-2">
+                <summary>Настроить шаблон</summary>
+                <form method="post" class="input-group mt-2" action="{{ url_for('antiplag.save_stash_template', source_id=source.id) }}">
+                    {{ hidden_csrf() }}
+                    <input class="form-control font-monospace" name="template_revision" maxlength="40"
+                           aria-label="Последний коммит шаблона курса" value="{{ source.template_revision }}"
+                           placeholder="Полный исходный SHA">
+                    <button class="btn btn-outline-secondary">Сохранить</button>
+                </form>
+            </details>
             {% endif %}
         </article>
     {% else %}
@@ -126,6 +141,10 @@
             <label class="form-label d-block">Название<input class="form-control" name="name" maxlength="120" required></label>
             <label class="form-label d-block">Адрес каталога Stash
                 <input class="form-control" type="url" name="address" placeholder="ftp://ftp/upload/курс/группа" required>
+            </label>
+            <label class="form-label d-block">Последний коммит шаблона курса
+                <input class="form-control font-monospace" name="template_revision" maxlength="40"
+                       placeholder="Полный исходный SHA, если известен">
             </label>
             <details>
                 <summary>Учётные данные FTPS</summary>

@@ -1,6 +1,7 @@
 """Синхронизация проектов группы и чтение сохранённого состояния GitLab."""
 
 import json
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import asdict
 from hashlib import sha256
@@ -11,7 +12,7 @@ from uuid import uuid4
 
 from ..models import Commit, Job
 from .base import Source, TaskScope
-from .git_repository import GitRepository
+from .git_repository import GitRepository, first_parent_root
 from .gitlab_api import GitLabReader, GitLabReadError, Project, validate_group, validate_project
 
 
@@ -113,24 +114,38 @@ class GitLabDelivery:
     def commits(self, scope: TaskScope) -> Iterator[Commit]:
         if not self.index.exists():
             raise ValueError(f"Сначала обновите источник «{self.source.name}»")
-        for data in self.snapshot():
-            project = Project(**data["project"])
-            key = sha256(project.path.encode()).hexdigest()
-            repo = GitRepository(self.root / f"{key}.git")
-            raw_jobs = json.loads((self.root / data["jobs"]).read_text())
-            jobs = (
-                None
-                if raw_jobs is None
-                else {sha: tuple(Job(**item) for item in rows) for sha, rows in raw_jobs.items()}
-            )
-            selections = repo.selections(
-                scope,
-                branch_pattern=self.source.branch,
-                tips=data["tips"],
-                default_tip=data["default_tip"],
-                previous_defaults=tuple(data.get("previous_defaults", ())),
-            )
-            for selection in selections:
-                commit = repo.commit(selection, scope, project, self.origin, jobs)
-                if commit is not None:
-                    yield commit
+        snapshot = self.snapshot()
+        roots = {
+            row["project"]["path"]: first_parent_root(self.repository(row["project"]["path"]).path, row["default_tip"])
+            for row in snapshot
+            if row["default_tip"]
+        }
+        counts = Counter(roots.values())
+        for data in snapshot:
+            root = roots.get(data["project"]["path"], "")
+            yield from self._commits(data, scope, root if counts[root] > 1 else "")
+
+    def repository(self, project_path: str) -> GitRepository:
+        key = sha256(project_path.encode()).hexdigest()
+        return GitRepository(self.root / f"{key}.git")
+
+    def _commits(self, data: dict[str, Any], scope: TaskScope, shared_root: str) -> Iterator[Commit]:
+        project = Project(**data["project"])
+        repo = self.repository(project.path)
+        raw_jobs = json.loads((self.root / data["jobs"]).read_text())
+        jobs = (
+            None if raw_jobs is None else {sha: tuple(Job(**item) for item in rows) for sha, rows in raw_jobs.items()}
+        )
+        selections = repo.selections(
+            scope,
+            branch_pattern=self.source.branch,
+            tips=data["tips"],
+            default_tip=data["default_tip"],
+            previous_defaults=tuple(data.get("previous_defaults", ())),
+            template_revision=self.source.template_revision,
+            shared_root=shared_root,
+        )
+        for selection in selections:
+            commit = repo.commit(selection, scope, project, self.origin, jobs)
+            if commit is not None:
+                yield commit

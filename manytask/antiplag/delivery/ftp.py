@@ -109,6 +109,7 @@ class FtpDelivery:
         self.root = root
         self.reader = FtpReader(source, allowed)
         self.branch = source.branch
+        self.template_revision = source.template_revision
         self.index = root / "snapshots.json"
 
     def snapshot(self) -> dict[str, Any]:
@@ -171,4 +172,4 @@ class FtpDelivery:
             raise ValueError("Сначала обновите источник Stash")
         for record in self.snapshot().values():
             folder = self.root / record["id"] / "repo.git"
-            yield from stash_commits(folder, record, scope, self.branch)
+            yield from stash_commits(folder, record, scope, self.branch, template_revision=self.template_revision)
