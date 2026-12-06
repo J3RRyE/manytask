@@ -5,23 +5,23 @@
         <h2 class="h4 mb-3">Встроенные</h2>
         <div class="list-group mb-4">
         {% for name, item in builtins.items() %}
-            <details class="list-group-item">
-                <summary>{{ item.title|default(name) }}</summary>
+            <article class="list-group-item">
+                <h3 class="h6 mb-0">{{ item.title|default(name) }}</h3>
                 <p class="mt-2"><code>{{ name }}{{ item.signature }}</code></p>
                 <pre><code>{{ item.code }}</code></pre>
-            </details>
+            </article>
         {% endfor %}
         </div>
         <h2 class="h4 mb-3">Пользовательские</h2>
         <div class="list-group">
         {% for item in custom %}
-            <details class="list-group-item">
-                <summary>{{ item.title }} <code>{{ item.name }}</code></summary>
+            <article class="list-group-item">
+                <h3 class="h6 mb-0">{{ item.title }} <code>{{ item.name }}</code></h3>
                 <pre class="mt-2"><code>{{ item.code }}</code></pre>
                 <form method="post" action="{{ url_for('antiplag.delete_script', kind=kind, name=item.name) }}">
                     {{ hidden_csrf() }}<button class="btn btn-sm btn-outline-danger">Удалить</button>
                 </form>
-            </details>
+            </article>
         {% else %}
             <p class="text-body-secondary">Пользовательских скриптов пока нет.</p>
         {% endfor %}

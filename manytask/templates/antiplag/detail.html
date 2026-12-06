@@ -30,19 +30,19 @@
     {% if job.summary and job.summary.moss_archives %}
     <p class="text-body-secondary">Распакуйте ZIP и откройте <code>report/index.html</code> нужной пачки в <code>moss-artifacts</code>.</p>
     {% endif %}
-    <details class="mb-4">
-        <summary>Сохранить запуск как шаблон</summary>
+    <section class="mb-4">
+        <h3 class="h6">Сохранить запуск как шаблон</h3>
         <form method="post" action="{{ url_for('antiplag.save_template') }}" class="input-group mt-2">
             {{ hidden_csrf() }}<input type="hidden" name="run_id" value="{{ job.id }}">
             <input class="form-control" aria-label="Имя шаблона" name="template_name" value="{{ job.payload.spec.title }}" required>
             <button class="btn btn-outline-secondary">Сохранить</button>
         </form>
-    </details>
+    </section>
     {% if job.status == 'done' %}
     <section class="list-group">
     {% for row in rows %}
-        <details class="list-group-item">
-            <summary>{% for commit in row.commits %}{{ commit.student }} · {{ commit.sha[:10] }}{{ ' / ' if not loop.last }}{% endfor %}</summary>
+        <article class="list-group-item">
+            <h3 class="h6 mb-0">{% for commit in row.commits %}{{ commit.student }} · {{ commit.sha[:10] }}{{ ' / ' if not loop.last }}{% endfor %}</h3>
             {% for commit in row.commits %}
                 {% if commit.url %}<p class="my-2"><a href="{{ commit.url }}" rel="noreferrer">{{ commit.repository }} · {{ commit.sha }}</a></p>{% endif %}
             {% endfor %}
@@ -56,7 +56,7 @@
                 </div>
             {% endif %}
             <pre class="mt-2"><code>{{ row.value|tojson(indent=2) }}</code></pre>
-        </details>
+        </article>
     {% else %}
         <p class="text-body-secondary">{{ 'В отчёте MOSS нет результатов.' if report else 'Срабатываний нет.' }}</p>
     {% endfor %}

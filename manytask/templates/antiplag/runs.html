@@ -73,8 +73,8 @@
                 <input class="form-control font-monospace" id="condition" name="condition" value="{{ initial.get('condition', 'value > 0') }}">
                 <div class="form-text"><code>value</code> — значение пресета, <code>result</code> — результат с деталями.</div>
             </div>
-            <details class="mb-3" {% if initial.get('left','True') != 'True' or initial.get('right','True') != 'True' or initial.get('latest') %}open{% endif %}>
-                <summary>Фильтры коммитов</summary>
+            <fieldset class="mb-3">
+                <legend class="fs-6 fw-semibold float-none">Фильтры коммитов</legend>
                 <div class="row g-3 mt-1">
                     <div class="col-sm-6">
                         <label class="form-label" for="left">Левая выборка</label>
@@ -90,17 +90,17 @@
                     <input class="form-check-input" type="checkbox" name="latest" id="latest" {{ 'checked' if initial.get('latest') }}>
                     <label class="form-check-label" for="latest">Только последний коммит каждого студента в выборке</label>
                 </div>
-            </details>
+            </fieldset>
             <button class="btn btn-primary" {{ 'disabled' if not sources }}>Запустить</button>
-            <details class="mt-3">
-                <summary>{{ 'Обновить шаблон' if initial_template else 'Сохранить параметры в шаблон' }}</summary>
+            <fieldset class="mt-3 border-top pt-3">
+                <legend class="fs-6 fw-semibold float-none">{{ 'Обновить шаблон' if initial_template else 'Сохранить параметры в шаблон' }}</legend>
                 {% if initial_template %}<input type="hidden" name="template_id" value="{{ initial_template }}">{% endif %}
                 <label class="form-label mt-2" for="new-template">Имя шаблона</label>
                 <div class="input-group">
                     <input class="form-control" id="new-template" name="template_name" value="{{ initial.get('title', '') }}" maxlength="120">
                     <button class="btn btn-outline-secondary" formaction="{{ url_for('antiplag.save_template') }}">Сохранить</button>
                 </div>
-            </details>
+            </fieldset>
         </form>
         </div>
     </section>
