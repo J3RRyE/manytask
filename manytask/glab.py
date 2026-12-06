@@ -424,6 +424,16 @@ class GitLabApi:
             course_admin=self._check_is_course_admin(user["id"]),
         )
 
+    def is_course_admin(self, user_id: int) -> bool:
+        """Check current course-group membership for the antiplag admin panel."""
+        if not self._course_group:
+            return False
+        try:
+            group = self._gitlab.groups.get(self._course_group, lazy=True)
+            return bool(group.members_all.get(user_id, timeout=5, obey_rate_limit=False))
+        except (gitlab.GitlabError, requests.RequestException):
+            return False
+
     def get_students_by_username(
         self,
         username: str,

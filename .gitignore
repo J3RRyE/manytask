@@ -135,3 +135,6 @@ dmypy.json
 
 # tmp
 .tmp
+
+# Local plagiarism data and credentials
+.antiplag/

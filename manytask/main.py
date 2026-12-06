@@ -179,9 +179,11 @@ def create_app(*, debug: bool | None = None, test: bool = False) -> CustomFlask:
 
     # routes
     from . import api, web
+    from .antiplag.web import bp as antiplag_bp
 
     app.register_blueprint(api.bp)
     app.register_blueprint(web.bp)
+    app.register_blueprint(antiplag_bp)
 
     logger = logging.getLogger(__name__)
 

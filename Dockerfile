@@ -16,6 +16,8 @@ FROM python:3.13-alpine
 
 RUN apk update && apk add --no-cache \
     curl \
+    git \
+    tzdata \
     && rm -rf /var/cache/apk/*
 
 WORKDIR /app

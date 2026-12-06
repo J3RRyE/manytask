@@ -43,6 +43,7 @@ class ManytaskTaskConfig(BaseModel):
 
     score: int
     special: int = 0
+    allow_change: object = Field(default=None, exclude=True)
 
     is_bonus: bool = False
     is_special: bool = False

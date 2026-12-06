@@ -1,0 +1,47 @@
+{% extends "antiplag/base.html" %}
+{% block panel %}
+<section class="card card-body mb-4 p-4" aria-labelledby="custom-types">
+    <h2 class="h4" id="custom-types">Пользовательские типы</h2>
+    {% if custom %}
+    <ul class="list-group mb-3">
+        {% for item in custom %}
+        <li class="list-group-item">
+            <h3 class="h6"><code>{{ item.name }}</code></h3>
+            <pre class="mb-0"><code>{{ item.code }}</code></pre>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    <form method="post" action="{{ url_for('antiplag.save_type') }}">
+        {{ hidden_csrf() }}
+        <div class="mb-3">
+            <label class="form-label" for="type-name">Имя типа</label>
+            <input class="form-control font-monospace" id="type-name" name="name" maxlength="80" placeholder="Score" required>
+        </div>
+        <div class="mb-3">
+            <label class="form-label" for="type-definition">Поля</label>
+            <textarea class="form-control font-monospace" id="type-definition" name="definition" rows="4" maxlength="4096"
+                      spellcheck="false" aria-describedby="type-format" placeholder="value: int&#10;comment: str" required></textarea>
+            <div class="form-text" id="type-format">
+                Одно поле на строку в формате <code>имя: тип</code>. Доступны {{ field_types|join(', ') }}.
+                Сохранение под тем же именем обновляет тип для новых запусков.
+            </div>
+        </div>
+        <button class="btn btn-primary">Сохранить тип</button>
+    </form>
+</section>
+<h2 class="h4">Встроенные типы</h2>
+<p>Фильтры получают <code>commit</code>. Пресеты получают <code>commit</code> или пару <code>left</code>, <code>right</code>.</p>
+<p>Значение <code>None</code> в <code>jobs</code> или <code>added_lines</code> означает, что источник не предоставил данные.</p>
+{% for title, attributes in types.items() %}
+<section class="mb-4">
+    <h3 class="h5"><code>{{ title }}</code></h3>
+    <table class="table table-sm">
+        <thead><tr><th>Тип</th><th>Поле</th><th>Описание</th></tr></thead>
+        <tbody>
+        {% for field, type, note in attributes %}<tr><td>{{ type }}</td><td><code>{{ field }}</code></td><td>{{ note }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endfor %}
+{% endblock %}

@@ -15,3 +15,6 @@ venv
 .pytest_cache
 .coverage
 coverage.xml
+
+# Local plagiarism data and credentials
+.antiplag/

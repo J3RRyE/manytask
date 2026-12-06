@@ -1,0 +1,51 @@
+{% extends "antiplag/base.html" %}
+{% block panel %}
+<div class="row g-4">
+    <section class="col-lg-7">
+        <h2 class="h4 mb-3">Встроенные</h2>
+        <div class="list-group mb-4">
+        {% for name, item in builtins.items() %}
+            <article class="list-group-item">
+                <h3 class="h6 mb-0">{{ item.title|default(name) }}</h3>
+                <p class="mt-2"><code>{{ name }}{{ item.signature }}</code></p>
+                <pre><code>{{ item.code }}</code></pre>
+            </article>
+        {% endfor %}
+        </div>
+        <h2 class="h4 mb-3">Пользовательские</h2>
+        <div class="list-group">
+        {% for item in custom %}
+            <article class="list-group-item">
+                <h3 class="h6 mb-0">{{ item.title }} <code>{{ item.name }}</code></h3>
+                <pre class="mt-2"><code>{{ item.code }}</code></pre>
+                <form method="post" action="{{ url_for('antiplag.delete_script', kind=kind, name=item.name) }}">
+                    {{ hidden_csrf() }}<button class="btn btn-sm btn-outline-danger">Удалить</button>
+                </form>
+            </article>
+        {% else %}
+            <p class="text-body-secondary">Пользовательских скриптов пока нет.</p>
+        {% endfor %}
+        </div>
+    </section>
+    <section class="col-lg-5"><div class="card card-body p-4">
+        <h2 class="h4 mb-3">Добавить скрипт</h2>
+        <form method="post" action="{{ url_for('antiplag.save_script', kind=kind) }}">
+            {{ hidden_csrf() }}
+            <label class="form-label d-block">Имя в Python
+                <input class="form-control font-monospace" name="name" maxlength="80" placeholder="my_rule" required>
+            </label>
+            <label class="form-label d-block">Название
+                <input class="form-control" name="title" maxlength="120" required>
+            </label>
+            <label class="form-label d-block">Код Python
+                <textarea class="form-control font-monospace" name="code" rows="8" spellcheck="false" required>{% if kind == 'preset' %}def run(commit, pattern='example'):
+    return count_regex(commit, pattern).value{% elif kind == 'filter' %}def run(commit):
+    return successful(commit){% else %}def run(value):
+    return value > 0{% endif %}</textarea>
+            </label>
+            <p class="form-text">Сохранение под тем же именем обновляет скрипт.</p>
+            <button class="btn btn-primary">Сохранить</button>
+        </form>
+    </div></section>
+</div>
+{% endblock %}

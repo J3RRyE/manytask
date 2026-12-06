@@ -33,4 +33,11 @@ class Commit:
     files: Mapping[str, str] = field(default_factory=dict)
     added_lines: tuple[AddedLine, ...] | None = None
     jobs: tuple[Job, ...] | None = None
+    parents: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
+    participant_id: str | None = None
+
+    @property
+    def participant_key(self) -> str:
+        """Идентификатор участника внутри пространства происхождения решений."""
+        return (self.participant_id or self.repository).casefold()
