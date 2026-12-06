@@ -42,6 +42,9 @@
                 {% if tasks %}
                 <select class="form-select" name="task" id="task">
                     <option value="">Все задачи по отдельности</option>
+                    {% if initial.get('task') and initial.task not in tasks %}
+                    <option value="{{ initial.task }}" selected>{{ initial.task }} (нет в конфигурации курса)</option>
+                    {% endif %}
                     {% for task, paths in tasks.items() %}
                     <option value="{{ task }}" {{ 'selected' if initial.get('task') == task }}>{{ task }}</option>
                     {% endfor %}
@@ -51,8 +54,9 @@
                 {% endif %}
             </div>
             {% if sources %}
-            <fieldset class="mb-3">
+            <fieldset class="mb-3" aria-describedby="run-sources-help">
                 <legend class="fs-6">Источники решений</legend>
+                <div id="run-sources-help" class="form-text mb-1">Выберите хотя бы один источник.</div>
                 {% for source in sources %}
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" name="sources" value="{{ source.id }}"
@@ -64,9 +68,10 @@
             {% endif %}
             <div class="mb-3">
                 <label class="form-label" for="args">Аргументы Python</label>
-                <textarea class="form-control font-monospace" id="args" name="args" rows="2"
-                          aria-describedby="preset-parameters" placeholder="words=['запрещённый текст']">{{ initial.get('args', '') }}</textarea>
+                <textarea class="form-control font-monospace" id="args" name="args" rows="3"
+                          aria-describedby="preset-parameters args-help" placeholder="words=['запрещённый текст']">{{ initial.get('args', '') }}</textarea>
                 <div id="preset-parameters" class="form-text"></div>
+                <div id="args-help" class="form-text">Аргументы можно переносить на новые строки. Разделяйте аргументы и элементы списков запятыми.</div>
             </div>
             <div class="mb-3">
                 <label class="form-label" for="condition">Условие срабатывания</label>
@@ -97,7 +102,7 @@
                 {% if initial_template %}<input type="hidden" name="template_id" value="{{ initial_template }}">{% endif %}
                 <label class="form-label mt-2" for="new-template">Имя шаблона</label>
                 <div class="input-group">
-                    <input class="form-control" id="new-template" name="template_name" value="{{ initial.get('title', '') }}" maxlength="120">
+                    <input class="form-control" id="new-template" name="template_name" value="{{ initial.get('template_name', initial.get('title', '')) }}" maxlength="120">
                     <button class="btn btn-outline-secondary" formaction="{{ url_for('antiplag.save_template') }}">Сохранить</button>
                 </div>
             </fieldset>

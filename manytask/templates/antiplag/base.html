@@ -2,7 +2,9 @@
 {% block title %}Антиплагиат · Manytask{% endblock %}
 {% block style %}
 <style>
-    .antiplag { max-width: 1160px; width: 100%; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+    html { scroll-padding-block-start: 10rem; }
+    .antiplag { max-width: 1160px; min-width: 0; width: 100%; margin: 0 auto; padding: 0 1rem 4rem; }
+    .antiplag-header { padding-block-start: 1.5rem; }
     .antiplag .card, .antiplag .form-control, .antiplag .form-select { --bs-border-radius: 0.55rem; }
     .antiplag pre { white-space: pre-wrap; overflow-wrap: anywhere; }
     .antiplag code { overflow-wrap: anywhere; }
@@ -17,18 +19,20 @@
 {% endmacro %}
 {% block body %}
 <main class="antiplag">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <a href="/" class="text-body text-decoration-none">← Manytask</a>
-        <span class="small text-body-secondary">{{ g.antiplag_admin }}</span>
-    </div>
-    <h1 class="h2 mb-3">Антиплагиат</h1>
-    <nav class="nav nav-tabs flex-nowrap overflow-auto mb-4" aria-label="Антиплагиат">
-        {% for key, title in tabs.items() %}
-        <a href="{{ url_for('antiplag.section', name=key) }}"
-           class="nav-link{{ ' active' if key == section else '' }}"
-           {% if key == section %}aria-current="page"{% endif %}>{{ title }}</a>
-        {% endfor %}
-    </nav>
+    <header class="antiplag-header sticky-top bg-body mb-4">
+        <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+            <a href="/" class="text-body text-decoration-none flex-shrink-0">← Manytask</a>
+            <span class="small text-body-secondary text-end text-truncate" title="{{ g.antiplag_admin }}">{{ g.antiplag_admin }}</span>
+        </div>
+        <h1 class="h2 mb-3">Antiplagiarism</h1>
+        <nav class="nav nav-tabs flex-nowrap overflow-auto" aria-label="Antiplagiarism">
+            {% for key, title in tabs.items() %}
+            <a href="{{ url_for('antiplag.section', name=key) }}"
+               class="nav-link{{ ' active' if key == section else '' }}"
+               {% if key == section %}aria-current="page"{% endif %}>{{ title }}</a>
+            {% endfor %}
+        </nav>
+    </header>
     <div aria-live="polite">
     {% for category, message in get_flashed_messages(with_categories=true) %}
         <div class="alert alert-{{ category }}" role="status">{{ message }}</div>

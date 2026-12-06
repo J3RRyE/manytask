@@ -93,7 +93,7 @@ def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(
     assert client.post("/admin/antiplag/sources/stash").status_code == 403
     token = sign_in(client)
     dashboard = client.get("/").data
-    assert ">Антиплагиат</a>".encode() in dashboard and b"4/10" in dashboard
+    assert b">Antiplagiarism</a>" in dashboard and b"4/10" in dashboard
     assert client.post("/admin/antiplag/runs", data={}).status_code == 400
     data = io.BytesIO()
     with ZipFile(data, "w") as archive:
@@ -119,7 +119,7 @@ def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(
             "preset": "banwords",
             "task": "task_0_0",
             "sources": source.id,
-            "args": "words=['banned']",
+            "args": "words=[\r\n    'BANNED',\r\n    'unused',\r\n],\r\ncase_sensitive=False",
             "condition": "value == 2",
         },
     )
@@ -135,6 +135,33 @@ def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(
     assert client.get(response.location + "/zip").status_code == 403
 
 
+def test_run_without_selected_sources_preserves_multiline_arguments(flask_test_app, antiplag_store):
+    client = flask_test_app.test_client()
+    token = sign_in(client)
+    antiplag_store.save_source(Source("zip", "ZIP", "zip"))
+    args = "words=[\r\n    'banned',\r\n]"
+
+    response = client.post(
+        "/admin/antiplag/runs",
+        data={
+            "csrf": token,
+            "title": "Banwords",
+            "mode": "single",
+            "preset": "banwords",
+            "task": "removed-task",
+            "args": args,
+            "template_name": "Saved banwords",
+        },
+    )
+
+    assert response.status_code == 422
+    assert "Выберите хотя бы один источник решений.".encode() in response.data
+    assert b"words=[\r\n    &#39;banned&#39;,\r\n]</textarea>" in response.data
+    assert b'<option value="removed-task" selected>' in response.data
+    assert b'name="template_name" value="Saved banwords"' in response.data
+    assert not antiplag_store.jobs("run")
+
+
 @pytest.mark.parametrize(
     "role,live,expected", [(True, True, 200), (True, False, 403), (False, True, 403), (1, True, 403)]
 )
@@ -144,7 +171,7 @@ def test_course_admin_status_controls_dashboard_and_antiplag(flask_test_app, mon
         monkeypatch.setattr(flask_test_app.course.gitlab_api, "is_course_admin", lambda user_id: live)
         with client.session_transaction() as session:
             session["gitlab"] = {**session["gitlab"], "course_admin": role}
-        assert (">Антиплагиат</a>".encode() in client.get("/").data) == (expected == 200)
+        assert (b">Antiplagiarism</a>" in client.get("/").data) == (expected == 200)
         assert client.get("/admin/antiplag").status_code == expected
 
 

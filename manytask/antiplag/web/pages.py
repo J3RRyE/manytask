@@ -99,6 +99,23 @@ def render(section_name: str, template: str, **context: Any) -> str:
     )
 
 
+def render_runs(initial: dict[str, Any], template_id: str | None = None) -> str:
+    templates = store().templates()
+    return render(
+        "runs",
+        "runs",
+        jobs=store().jobs("run"),
+        sources=store().sources(),
+        presets=PRESETS,
+        custom=store().scripts("preset"),
+        modes=MODES,
+        tasks=tasks(),
+        templates=templates,
+        initial=initial,
+        initial_template=template_id if template_id in templates else None,
+    )
+
+
 @bp.get("")
 @bp.get("/")
 @bp.get("/section/<name>")
@@ -107,20 +124,7 @@ def section(name: str = "runs") -> ResponseReturnValue:
         abort(404)
     if name == "runs":
         template_id = request.args.get("template", "")
-        template = store().templates().get(template_id)
-        return render(
-            name,
-            "runs",
-            jobs=store().jobs("run"),
-            sources=store().sources(),
-            presets=PRESETS,
-            custom=store().scripts("preset"),
-            modes=MODES,
-            tasks=tasks(),
-            templates=store().templates(),
-            initial=template or {},
-            initial_template=template_id if template else None,
-        )
+        return render_runs(store().templates().get(template_id, {}), template_id)
     if name == "sources":
         sources = store().sources()
         status = {source.id: next(iter(store().jobs("sync", target=source.id, limit=1)), None) for source in sources}

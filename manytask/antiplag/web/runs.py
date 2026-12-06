@@ -9,13 +9,13 @@ from uuid import uuid4
 from flask import abort, flash, redirect, request, send_file, url_for
 from flask.typing import ResponseReturnValue
 
-from ..catalog import MODES, PRESETS
+from ..catalog import PRESETS
 from ..python_rules import compile_expression, compile_script
 from ..run_output import read_rows
 from ..run_spec import RunSpec, bound_preset, preset_arguments
 from ..storage import QueueJob, ScriptSnapshot
 from . import bp, store
-from .pages import render, tasks
+from .pages import render, render_runs, tasks
 
 
 def validate_run(spec: RunSpec, scripts: ScriptSnapshot) -> None:
@@ -34,22 +34,26 @@ def validate_run(spec: RunSpec, scripts: ScriptSnapshot) -> None:
         compile_expression(expression)
 
 
-def submitted_run() -> dict[str, Any]:
+def run_fields() -> dict[str, Any]:
     form = request.form
-    spec = RunSpec.model_validate(
-        {
-            "title": form.get("title", "").strip(),
-            "preset": form.get("preset"),
-            "mode": form.get("mode"),
-            "task": form.get("task", ""),
-            "sources": list(dict.fromkeys(form.getlist("sources"))),
-            "args": form.get("args", ""),
-            "condition": form.get("condition", "").strip() or "value > 0",
-            "left": form.get("left", "").strip() or "True",
-            "right": form.get("right", "").strip() or "True",
-            "latest": "latest" in form,
-        }
-    )
+    return {
+        "title": form.get("title", "").strip(),
+        "preset": form.get("preset"),
+        "mode": form.get("mode"),
+        "task": form.get("task", ""),
+        "sources": list(dict.fromkeys(form.getlist("sources"))),
+        "args": form.get("args", ""),
+        "condition": form.get("condition", "").strip() or "value > 0",
+        "left": form.get("left", "").strip() or "True",
+        "right": form.get("right", "").strip() or "True",
+        "latest": "latest" in form,
+    }
+
+
+def submitted_run(fields: dict[str, Any]) -> dict[str, Any]:
+    if not fields["sources"]:
+        raise ValueError("Выберите хотя бы один источник решений.")
+    spec = RunSpec.model_validate(fields)
     sources = {}
     for source_id in spec.sources:
         source = asdict(store().source(source_id))
@@ -78,11 +82,13 @@ def submitted_run() -> dict[str, Any]:
 
 @bp.post("/runs")
 def enqueue_run() -> ResponseReturnValue:
+    fields = run_fields()
     try:
-        job_id = store().enqueue_run(submitted_run())
+        job_id = store().enqueue_run(submitted_run(fields))
     except (ValueError, SyntaxError, LookupError) as error:
         flash(str(error), "danger")
-        return redirect(url_for("antiplag.section", name="runs"))
+        fields["template_name"] = request.form.get("template_name", "")
+        return render_runs(fields, request.form.get("template_id")), 422
     return redirect(url_for("antiplag.run_detail", job_id=job_id))
 
 
@@ -137,25 +143,14 @@ def moss_artifact(job_id: str, batch: str, filename: str) -> ResponseReturnValue
 @bp.get("/runs/<job_id>/repeat")
 def repeat_run(job_id: str) -> ResponseReturnValue:
     job = get_run(job_id)
-    return render(
-        "runs",
-        "runs",
-        jobs=store().jobs("run"),
-        sources=store().sources(),
-        presets=PRESETS,
-        custom=store().scripts("preset"),
-        modes=MODES,
-        tasks=tasks(),
-        templates=store().templates(),
-        initial=job.payload["spec"],
-    )
+    return render_runs(job.payload["spec"])
 
 
 @bp.post("/templates")
 def save_template() -> ResponseReturnValue:
     try:
         run_id = request.form.get("run_id")
-        spec = get_run(run_id).payload["spec"] if run_id else submitted_run()["spec"]
+        spec = get_run(run_id).payload["spec"] if run_id else submitted_run(run_fields())["spec"]
         title = request.form.get("template_name", "").strip()
         if not 1 <= len(title) <= 120:
             raise ValueError("Введите имя шаблона до 120 символов")
