@@ -157,11 +157,10 @@ class GitRepository:
                 continue
             if scope.name and scope.branch_matches(branch):
                 for tip in versions:
-                    revisions = self.task_revisions(
-                        tip, default_tip, previous_defaults, scope, template=projection_base
-                    )
+                    revisions = self.task_revisions(tip, default_tip, previous_defaults, scope, template=template)
                     for sha in revisions:
-                        membership[sha].add(branch)
+                        if sha != shared_root:
+                            membership[sha].add(branch)
             else:
                 paths = ["--", scope.name] if scope.name else []
                 for sha in self.text("rev-list", "--full-history", *versions, *excluded, *paths).splitlines():

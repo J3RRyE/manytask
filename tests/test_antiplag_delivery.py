@@ -199,6 +199,31 @@ def test_unshared_first_student_commit_is_kept_on_main(local_git, tmp_path):
     assert selection.sha == heads["main"]
 
 
+def test_shared_root_does_not_widen_unknown_fast_forward_scope(local_git, tmp_path):
+    shared = git(local_git, "rev-parse", "HEAD")
+    (local_git / "environment.txt").write_text("teacher setup\n")
+    git(local_git, "add", ".")
+    git(local_git, "commit", "-m", "course setup")
+    git(local_git, "switch", "-c", "submit/task")
+    task = local_git / "task"
+    task.mkdir()
+    (task / "solution.cpp").write_text("student work\n")
+    git(local_git, "add", ".")
+    git(local_git, "commit", "-m", "student solution")
+    student = git(local_git, "rev-parse", "HEAD")
+    git(local_git, "switch", "main")
+    git(local_git, "merge", "--ff-only", "submit/task")
+    repo, heads = mirror(local_git, tmp_path)
+    (selection,) = repo.selections(
+        TaskScope("task"),
+        branch_pattern="",
+        tips={name: [sha] for name, sha in heads.items()},
+        default_tip=heads["main"],
+        shared_root=shared,
+    )
+    assert selection.sha == student
+
+
 def test_group_template_roots_and_all_tasks_stay_separate(local_git, tmp_path, monkeypatch):
     task = local_git / "task"
     task.mkdir()
