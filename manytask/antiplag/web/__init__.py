@@ -23,4 +23,4 @@ def course() -> Course:
     return cast(Course, current_app.course)  # type: ignore[attr-defined]
 
 
-from . import auth, moss, pages, runs, scripts, sources  # noqa: E402, F401
+from . import auth, moss, pages, runs, scripts, sources, types  # noqa: E402, F401

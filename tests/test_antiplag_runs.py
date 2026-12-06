@@ -13,7 +13,7 @@ import pytest
 from manytask.antiplag.comparison import candidates, unique_commits
 from manytask.antiplag.delivery.archive import ArchiveDelivery, write_commit
 from manytask.antiplag.delivery.base import Source, TaskScope
-from manytask.antiplag.evaluation import Evaluation
+from manytask.antiplag.evaluation import Evaluation, public_result
 from manytask.antiplag.local import local_app
 from manytask.antiplag.models import AddedLine, Commit, Job
 from manytask.antiplag.moss import MossComparison
@@ -220,6 +220,80 @@ def test_user_functions_filters_and_preset_share_namespace():
     )
     (result,) = Evaluation(spec, scripts).calculate([row])
     assert result.result == 2 and result.matches
+
+
+def test_admin_custom_type_is_frozen_with_the_queued_run(tmp_path, monkeypatch):
+    monkeypatch.setattr("manytask.antiplag.worker.protect_memory", lambda job: None)
+    client = local_app(root=tmp_path).test_client()
+    token = sign_in(client, tmp_path)
+    storage = Storage(tmp_path)
+    type_data = {"csrf": token, "name": "Score", "definition": "value: int\ncomment: str"}
+    assert client.post("/admin/antiplag/types", data=type_data).status_code == 302
+    page = client.get("/admin/antiplag/section/types")
+    assert b"<code>Score</code>" in page.data and b"comment: str" in page.data
+    preset = {
+        "csrf": token,
+        "name": "with_score",
+        "title": "Score",
+        "code": "def run(commit):\n    row = Score(value=3, comment='check')\n    return row",
+    }
+    assert client.post("/admin/antiplag/scripts/preset", data=preset).status_code == 302
+    source = Source("zip", "ZIP", "zip")
+    storage.save_source(source, queue_refresh=False)
+    folder = storage.source_dir(source)
+    folder.mkdir(parents=True)
+    with ZipFile(folder / "solutions.zip", "w") as archive:
+        write_commit(archive, "fixture", commit())
+    run = client.post(
+        "/admin/antiplag/runs",
+        data={
+            "csrf": token,
+            "title": "Typed",
+            "mode": "single",
+            "preset": "with_score",
+            "task": "task_0_0",
+            "sources": "zip",
+            "condition": "value == 3 and result.comment == 'check'",
+        },
+    )
+    assert run.status_code == 302
+    type_data["definition"] = "value: int\ncomment: int"
+    assert client.post("/admin/antiplag/types", data=type_data).status_code == 302
+    job = execute_next(storage, "run")
+    assert run.location.endswith(job.id) and job.summary["findings"] == 1
+    with ZipFile(storage.root / "runs" / job.id / "result.zip") as archive:
+        assert json.loads(archive.read("findings.jsonl"))["value"] == {"value": 3, "comment": "check"}
+
+
+def test_custom_types_validate_schema_and_field_access(tmp_path):
+    client = local_app(root=tmp_path).test_client()
+    data = {"name": "Score", "definition": "comment: str"}
+    assert client.post("/admin/antiplag/types", data=data).status_code == 403
+    token = sign_in(client, tmp_path)
+    assert client.post("/admin/antiplag/types", data=data).status_code == 400
+    data["csrf"] = token
+    client.post("/admin/antiplag/types", data=data)
+    client.post("/admin/antiplag/types", data={**data, "definition": "comment: str\ncomment: int"})
+    script = {
+        "csrf": token,
+        "name": "with_comment",
+        "title": "Commented",
+        "code": "def run(commit):\n    return Score('check').comment == 'check'",
+    }
+    assert client.post("/admin/antiplag/scripts/filter", data=script).status_code == 302
+    edit = client.post("/admin/antiplag/types", data={**data, "definition": "label: str"}, follow_redirects=True)
+    assert "несовместимо со скриптом «with_comment»".encode() in edit.data
+    assert Storage(tmp_path).script_snapshot()["type"] == {"Score": "comment: str"}
+
+    rules = PythonRules({}, types={"Score": "comment: str"})
+    pred = rules.predicate("result.comment == 'check'")
+    record = rules.namespace["Score"]("check")
+    assert pred(result=record)
+    assert public_result({"scores": [record]}) == {"scores": [{"comment": "check"}]}
+    with pytest.raises(ValueError, match="недоступно"):
+        pred(result=commit())
+    with pytest.raises(ValueError, match="ожидает тип str"):
+        rules.namespace["Score"](1)
 
 
 def test_missing_diff_is_skipped_for_regex():

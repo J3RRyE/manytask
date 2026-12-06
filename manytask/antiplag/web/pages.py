@@ -7,15 +7,9 @@ from flask import abort, render_template, request
 from flask.typing import ResponseReturnValue
 
 from ..catalog import FILTERS, FUNCTIONS, MODES, PRESETS, describe_callable
-from ..functions.commit_diff import DiffResult
-from ..functions.find_banwords import BanwordMatch
-from ..models import AddedLine, Commit, Job
+from ..data_types import BUILTIN_TYPES, FIELD_TYPES
 from ..moss import MossComparison
 from ..moss.transport import StanfordMoss
-from ..presets.banwords import BanwordResult
-from ..presets.moss import MossResult
-from ..presets.regex import RegexResult
-from ..presets.speed import SpeedResult
 from . import bp, course, store
 from .auth import csrf
 
@@ -72,26 +66,13 @@ FIELD_NOTES = {
     "added_lines": "Добавленные строки или их количество",
 }
 
-DATA_TYPES = (
-    Commit,
-    AddedLine,
-    Job,
-    DiffResult,
-    BanwordMatch,
-    BanwordResult,
-    RegexResult,
-    SpeedResult,
-    MossResult,
-)
-
-
 def type_fields() -> dict[str, list[tuple[str, str, str]]]:
     return {
         cls.__name__: [
             (field.name, getattr(field.type, "__name__", str(field.type)), FIELD_NOTES[field.name])
             for field in fields(cls)
         ]
-        for cls in DATA_TYPES
+        for cls in BUILTIN_TYPES
     }
 
 
@@ -142,7 +123,7 @@ def section(name: str = "runs") -> ResponseReturnValue:
         accounts = store().load_moss_accounts()
         return render(name, "moss", account_count=None if accounts is None else len(accounts))
     if name == "types":
-        return render(name, "types", types=type_fields())
+        return render(name, "types", types=type_fields(), custom=store().scripts("type"), field_types=FIELD_TYPES)
     return catalog_section(name)
 
 
