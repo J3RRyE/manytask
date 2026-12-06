@@ -41,7 +41,7 @@
                 <label class="form-label" for="task">Задача</label>
                 {% if tasks %}
                 <select class="form-select" name="task" id="task">
-                    <option value="">Все задачи</option>
+                    <option value="">Все задачи по отдельности</option>
                     {% for task, paths in tasks.items() %}
                     <option value="{{ task }}" {{ 'selected' if initial.get('task') == task }}>{{ task }}</option>
                     {% endfor %}

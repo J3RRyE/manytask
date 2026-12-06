@@ -87,11 +87,12 @@ def read_commit(bundle: ZipFile, key: tuple[str, str, str, str], entries: list[Z
     added = metadata.get("added_lines")
     jobs = metadata.get("jobs")
     date = metadata.get("committed_at")
+    unscoped = metadata.get("layout") == "v1" and task == "_all" and metadata.get("task") != "_all"
     return Commit(
         sha=sha,
         repository=metadata.get("repository") or f"{source}/{student}",
         student=student,
-        task=task,
+        task=None if unscoped else task,
         files=files,
         branches=tuple(metadata.get("branches", ())),
         url=metadata.get("url"),
@@ -111,6 +112,7 @@ def write_commit(bundle: ZipFile, source_id: str, commit: Commit) -> None:
     for name in ("sha", "student", "task", "files", "metadata"):
         del data[name]
     data["layout"] = "v1"
+    data["task"] = commit.task
     data["metadata"] = archive_provenance(dict(commit.metadata))
     if commit.committed_at:
         data["committed_at"] = commit.committed_at.isoformat()

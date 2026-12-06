@@ -39,11 +39,20 @@ def commits_for(
     sources: list[Source],
     scope: TaskScope,
     hosts: frozenset[str],
+    *,
+    task_names: tuple[str, ...] = (),
 ) -> Iterator[Commit]:
     """Прочитать только указанные пользователем источники."""
     for source in sources:
         delivery = delivery_for(storage.source_dir(source), source, hosts)
-        yield from delivery.commits(scope)
+        if scope.name or source.kind == "zip":
+            yield from delivery.commits(scope)
+        elif not task_names:
+            raise ValueError("Для проверки всех задач из GitLab или Stash нужны опубликованные задачи курса")
+        else:
+            for name in task_names:
+                others = tuple(other for other in task_names if other != name)
+                yield from delivery.commits(TaskScope(name, other_tasks=others))
 
 
 def source_revisions(storage: Storage, sources: list[Source]) -> dict[str, str]:
@@ -84,7 +93,9 @@ def process(storage: Storage, job: QueueJob, *, moss_enabled: bool = True) -> di
         artifacts = Path(temporary)
         transport = StanfordMoss(accounts, artifacts) if accounts else None
         evaluator = Evaluation(spec, job.payload["scripts"], transport, moss_paths=tuple(job.payload["paths"]))
-        commits = unique_commits(commits_for(storage, sources, scope, hosts))
+        commits = unique_commits(
+            commits_for(storage, sources, scope, hosts, task_names=tuple(job.payload.get("task_names", ())))
+        )
         output = storage.root / "runs" / job.id
         return publish_output(output, evaluator.calculate(commits), settings, artifacts)
 

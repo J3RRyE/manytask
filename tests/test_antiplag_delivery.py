@@ -11,11 +11,15 @@ from zipfile import ZipFile
 import pytest
 
 from manytask.antiplag.delivery import gitlab
+from manytask.antiplag.comparison import candidates, unique_commits
 from manytask.antiplag.delivery.base import Source, TaskScope
 from manytask.antiplag.delivery.ftp import FtpReader
 from manytask.antiplag.delivery.git_repository import GitRepository
 from manytask.antiplag.delivery.gitlab import GitLabDelivery, Project
 from manytask.antiplag.delivery.stash_bundle import import_bundle, stash_commits
+from manytask.antiplag.run_spec import RunSpec
+from manytask.antiplag.storage import Storage
+from manytask.antiplag.worker import commits_for
 
 
 def git(repo, *args):
@@ -193,6 +197,41 @@ def test_unshared_first_student_commit_is_kept_on_main(local_git, tmp_path):
         default_tip=heads["main"],
     )
     assert selection.sha == heads["main"]
+
+
+def test_group_template_roots_and_all_tasks_stay_separate(local_git, tmp_path, monkeypatch):
+    task = local_git / "task"
+    task.mkdir()
+    (task / "solution.cpp").write_text("template\n")
+    idle = local_git / "idle"
+    idle.mkdir()
+    (idle / "solution.cpp").write_text("unused template\n")
+    git(local_git, "add", ".")
+    git(local_git, "commit", "--amend", "--no-edit")
+    git(local_git, "branch", "submit/idle")
+    first = add_solution(local_git)
+    git(local_git, "switch", "main")
+    git(local_git, "switch", "-c", "submit/graph")
+    (local_git / "graph.cpp").write_text("student graph\n")
+    git(local_git, "add", "graph.cpp")
+    git(local_git, "commit", "-m", "graph")
+    second = git(local_git, "rev-parse", "HEAD")
+
+    storage = Storage(tmp_path / "store")
+    source = Source("git", "Git", "gitlab", "https://gitlab.example/group")
+    hosts = frozenset({"gitlab.example"})
+    adapter = GitLabDelivery(storage.source_dir(source), source, hosts)
+    original = GitRepository.refresh
+    monkeypatch.setattr(GitRepository, "refresh", lambda self, remote, token: original(self, str(local_git), ""))
+    monkeypatch.setattr(
+        adapter, "_projects", lambda *args: iter([Project(0, "group/alice", "main"), Project(0, "group/bob", "main")])
+    )
+    assert adapter.sync() == 2
+    rows = unique_commits(commits_for(storage, [source], TaskScope(""), hosts, task_names=("task", "graph", "idle")))
+    assert {(row.task, row.sha) for row in rows} == {("task", first), ("graph", second)}
+    assert len(rows) == 4
+    spec = RunSpec(title="All tasks", preset="speed", sources=[source.id], mode="within")
+    assert list(candidates(rows, spec, lambda **_: True, lambda **_: True)) == []
 
 
 def test_ftp_nlst_accepts_empty_nested_folders_and_absolute_listings():

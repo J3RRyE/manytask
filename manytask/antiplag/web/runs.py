@@ -42,6 +42,8 @@ def submitted_run() -> dict[str, Any]:
     published = tasks()
     if spec.task and published and spec.task not in published:
         raise ValueError("Задача отсутствует в опубликованной конфигурации курса")
+    if not spec.task and not published and any(source["kind"] != "zip" for source in sources.values()):
+        raise ValueError("Для проверки всех задач из GitLab или Stash опубликуйте задачи курса или выберите одну")
     snapshot = store().script_snapshot()
     paths = published.get(spec.task, ())
     if spec.preset == "moss" and not paths:
@@ -51,6 +53,7 @@ def submitted_run() -> dict[str, Any]:
         "spec": spec.model_dump(),
         "scripts": snapshot,
         "paths": paths,
+        "task_names": list(published) if not spec.task else [],
         "other_tasks": [name for name in published if spec.task and name != spec.task],
         "sources": sources,
     }
