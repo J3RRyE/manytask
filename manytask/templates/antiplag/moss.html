@@ -1,0 +1,29 @@
+{% extends "antiplag/base.html" %}
+{% block panel %}
+<section class="card card-body p-4" style="max-width: 42rem" aria-labelledby="moss-accounts">
+    <h2 class="h4" id="moss-accounts">Аккаунты MOSS</h2>
+    {% if account_count is none %}
+        <p class="text-body-secondary">Воркер использует ID из переменной <code>ANTIPLAG_MOSS_ACCOUNTS</code>, если она задана.</p>
+    {% elif account_count %}
+        <p class="text-body-secondary">Количество сохранённых ID — {{ account_count }}</p>
+    {% else %}
+        <p class="text-body-secondary">Список аккаунтов пуст. MOSS отключён.</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('antiplag.save_moss_accounts') }}">
+        {{ hidden_csrf() }}
+        <label for="moss-account-ids" class="form-label">ID аккаунтов через запятую</label>
+        <textarea id="moss-account-ids" class="form-control font-monospace" name="accounts"
+                  rows="3" placeholder="123456, 789012" autocomplete="off" spellcheck="false"
+                  aria-describedby="moss-accounts-help" required></textarea>
+        <div id="moss-accounts-help" class="form-text">Сохранение заменяет весь список. Воркер подхватывает его при следующем запуске проверки.</div>
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button type="submit" class="btn btn-primary">Сохранить список</button>
+            {% if account_count is none or account_count %}
+                <button type="submit" class="btn btn-outline-secondary" name="action" value="clear" formnovalidate>
+                    Очистить список
+                </button>
+            {% endif %}
+        </div>
+    </form>
+</section>
+{% endblock %}

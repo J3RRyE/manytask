@@ -64,6 +64,11 @@
                     <li class="nav-item">
                         <a class="nav-link px-3" target="_blank" href="{{ student_ci_url }}">My&nbsp;Submits</a>
                     </li>
+                    {% if show_antiplag %}
+                    <li class="nav-item">
+                        <a class="nav-link px-3" href="{{ url_for('antiplag.section') }}">Антиплагиат</a>
+                    </li>
+                    {% endif %}
                     {% if show_allscores %}
                     <li class="nav-item">
                         <a class="nav-link px-3" target="_blank" href="{{ gdoc_url }}">All&nbsp;Scores</a>

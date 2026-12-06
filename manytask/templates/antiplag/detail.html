@@ -1,0 +1,64 @@
+{% extends "antiplag/base.html" %}
+{% block antiplag_head %}
+{% if job.status in ('queued', 'running') %}<meta http-equiv="refresh" content="5">{% endif %}
+{% endblock %}
+{% block panel %}
+<article aria-labelledby="run">
+    <div class="d-flex flex-wrap gap-3 align-items-center mb-3">
+        <h2 class="h4 mb-0" id="run">{{ job.payload.spec.title }}</h2>
+        {{ status_label(job.status) }}
+    </div>
+    {% if job.error %}<p class="alert alert-danger" role="alert">{{ job.error }}</p>{% endif %}
+    {% if job.summary %}
+    <p>Проверено: {{ job.summary.checked }} · Срабатываний: {{ job.summary.findings }} · Пропущено: {{ job.summary.skipped }}</p>
+    {% if job.summary.moss_failed %}<p class="text-danger">Пар MOSS с ошибками: {{ job.summary.moss_failed }}</p>{% endif %}
+    {% endif %}
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <a class="btn btn-outline-secondary" href="{{ url_for('antiplag.repeat_run', job_id=job.id) }}">Повторить с изменениями</a>
+        {% if job.status == 'done' %}
+        <a class="btn btn-primary" href="{{ url_for('antiplag.download_run', job_id=job.id) }}">Скачать ZIP</a>
+        {% if job.summary.moss_matches or job.summary.moss_failed %}
+        <a class="btn btn-outline-secondary" href="{{ url_for('antiplag.run_detail', job_id=job.id, view='findings' if report else 'moss') }}">
+            {{ 'Срабатывания' if report else 'Отчёт MOSS' }}
+        </a>
+        {% endif %}
+        {% endif %}
+    </div>
+    <details class="mb-4">
+        <summary>Сохранить запуск как шаблон</summary>
+        <form method="post" action="{{ url_for('antiplag.save_template') }}" class="input-group mt-2">
+            {{ hidden_csrf() }}<input type="hidden" name="run_id" value="{{ job.id }}">
+            <input class="form-control" aria-label="Имя шаблона" name="template_name" value="{{ job.payload.spec.title }}" required>
+            <button class="btn btn-outline-secondary">Сохранить</button>
+        </form>
+    </details>
+    {% if job.status == 'done' %}
+    <section class="list-group">
+    {% for row in rows %}
+        <details class="list-group-item">
+            <summary>{% for commit in row.commits %}{{ commit.student }} · {{ commit.sha[:10] }}{{ ' / ' if not loop.last }}{% endfor %}</summary>
+            {% for commit in row.commits %}
+                {% if commit.url %}<p class="my-2"><a href="{{ commit.url }}" rel="noreferrer">{{ commit.repository }} · {{ commit.sha }}</a></p>{% endif %}
+            {% endfor %}
+            {% if row.value is mapping and row.value.batch %}
+                <div class="d-flex flex-wrap gap-3 my-2">
+                    <a href="{{ url_for('antiplag.moss_artifact', job_id=job.id, batch=row.value.batch, filename='submission_' ~ row.value.left_alias ~ '.txt') }}">Левая посылка</a>
+                    <a href="{{ url_for('antiplag.moss_artifact', job_id=job.id, batch=row.value.batch, filename='submission_' ~ row.value.right_alias ~ '.txt') }}">Правая посылка</a>
+                    <a href="{{ url_for('antiplag.moss_artifact', job_id=job.id, batch=row.value.batch, filename='report.html.txt') }}">Копия отчёта MOSS</a>
+                </div>
+            {% endif %}
+            <pre class="mt-2"><code>{{ row.value|tojson(indent=2) }}</code></pre>
+        </details>
+    {% else %}
+        <p class="text-body-secondary">{{ 'В отчёте MOSS нет результатов.' if report else 'Срабатываний нет.' }}</p>
+    {% endfor %}
+    </section>
+    {% if offset or rows|length == 50 %}
+    <nav aria-label="Страницы результатов" class="d-flex gap-3 mt-3">
+        {% if offset %}<a href="{{ url_for('antiplag.run_detail', job_id=job.id, offset=[0, offset - 50]|max, view='moss' if report else '') }}">Назад</a>{% endif %}
+        {% if rows|length == 50 %}<a href="{{ url_for('antiplag.run_detail', job_id=job.id, offset=offset + 50, view='moss' if report else '') }}">Дальше</a>{% endif %}
+    </nav>
+    {% endif %}
+    {% endif %}
+</article>
+{% endblock %}

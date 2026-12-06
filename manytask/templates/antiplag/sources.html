@@ -1,0 +1,139 @@
+{% extends "antiplag/base.html" %}
+{% macro gitlab_form(source=none) %}
+<form method="post" action="{{ url_for('antiplag.save_gitlab') }}">
+    {{ hidden_csrf() }}
+    {% if source %}<input type="hidden" name="source_id" value="{{ source.id }}">{% endif %}
+    <label class="form-label d-block">Название
+        <input class="form-control" name="name" value="{{ source.name if source else '' }}" maxlength="120" required>
+    </label>
+    <label class="form-label d-block">Адрес группы GitLab
+        <input class="form-control" type="url" name="group" value="{{ source.group if source else '' }}"
+               placeholder="https://gitlab.example/groups/course/students" required {{ 'readonly' if source }}>
+    </label>
+    <label class="form-label d-block">{{ 'Новый read-only токен' if source else 'Read-only токен' }}
+        <input class="form-control" type="password" name="token" autocomplete="new-password" {{ 'required' if not source }}>
+    </label>
+    <label class="form-label d-block">Ветки
+        <input class="form-control" name="branch" placeholder="Все ветки" value="{{ source.branch if source else '' }}">
+    </label>
+    <label class="form-label d-block">Пути репозиториев
+        <textarea class="form-control" rows="2" name="projects">{{ source.projects|join('\n') if source else '' }}</textarea>
+        <span class="form-text">Укажите по одному полному пути на строку, если токен читает Git, но не список проектов.</span>
+    </label>
+    {% set interval = source.refresh_minutes if source else none %}
+    <label class="form-label d-block">Обновление
+        <select class="form-select" name="refresh_mode">
+            <option value="daily" {{ 'selected' if interval is none }}>Ежедневно в 05:00 МСК</option>
+            <option value="interval" {{ 'selected' if interval }}>Через заданный интервал</option>
+            <option value="manual" {{ 'selected' if interval == 0 }}>Только вручную</option>
+        </select>
+    </label>
+    <label class="form-label d-block">Интервал в минутах
+        <input class="form-control" type="number" name="refresh_minutes" min="1" max="525600"
+               value="{{ interval if interval else '' }}" placeholder="Например, 360">
+        <span class="form-text">Используется в режиме «Через заданный интервал».</span>
+    </label>
+    <button class="btn btn-primary mt-2">{{ 'Сохранить' if source else 'Добавить GitLab' }}</button>
+</form>
+{% endmacro %}
+{% block panel %}
+<section class="mb-4" aria-labelledby="source-list">
+    <h2 class="h4" id="source-list">Подключённые источники</h2>
+    <div class="list-group">
+    {% for source in sources %}
+        {% set job = status[source.id] %}
+        <article class="list-group-item py-3">
+            <div class="d-flex justify-content-between gap-3 align-items-start">
+                <div>
+                    <h3 class="h6 mb-1">{{ source.name }}</h3>
+                    <small class="text-body-secondary">{{ source.group if source.kind in ('gitlab', 'ftp') else source.kind|upper }}</small>
+                    {% if source.kind == "gitlab" %}
+                    <div class="small text-body-secondary">
+                        {% if source.refresh_minutes is none %}Ежедневно в 05:00 МСК
+                        {% elif source.refresh_minutes == 0 %}Только вручную
+                        {% else %}Интервал {{ source.refresh_minutes }} мин{% endif %}
+                    </div>
+                    {% endif %}
+
+                </div>
+                <div>{{ status_label(job.status) if job else '' }}</div>
+            </div>
+            {% if job and job.summary %}<p class="mb-1">Репозиториев: {{ job.summary.repositories }}</p>{% endif %}
+            {% if job and job.error %}<p class="text-danger mb-1" role="status">{{ job.error }}</p>{% endif %}
+            <form method="post" class="d-inline" action="{{ url_for('antiplag.sync_source', source_id=source.id) }}">
+                {{ hidden_csrf() }}<button class="btn btn-sm btn-outline-secondary mt-2">Обновить</button>
+            </form>
+            <details class="mt-2">
+                <summary>Выгрузить решения по задаче</summary>
+                <form method="post" class="input-group mt-2" action="{{ url_for('antiplag.queue_export', source_id=source.id) }}">
+                    {{ hidden_csrf() }}
+                    {% if tasks %}
+                    <select class="form-select" name="task" aria-label="Задача для выгрузки" required>
+                        <option value="">Задача</option>
+                        {% for task in tasks %}<option value="{{ task }}">{{ task }}</option>{% endfor %}
+                    </select>
+                    {% else %}
+                    <input class="form-control" name="task" aria-label="Задача для выгрузки" placeholder="Задача" required>
+                    {% endif %}
+                    <button class="btn btn-outline-secondary">В очередь</button>
+                </form>
+            </details>
+            {% if source.kind == 'gitlab' %}
+            <details class="mt-2"><summary>Настроить</summary><div class="mt-2">{{ gitlab_form(source) }}</div></details>
+            {% endif %}
+        </article>
+    {% else %}
+        <p class="text-body-secondary">Подключённых источников пока нет.</p>
+    {% endfor %}
+    </div>
+</section>
+{% if exports %}
+<section class="mb-4">
+    <h2 class="h4">Выгрузки решений</h2>
+    <ul class="list-group">
+    {% for job in exports %}
+        <li class="list-group-item d-flex flex-wrap gap-3 align-items-center">
+            {{ job.payload.task }} {{ status_label(job.status) }}
+            {% if job.error %}<span class="text-danger">{{ job.error }}</span>{% endif %}
+            {% if job.summary %}<span>{{ job.summary.commits }} коммитов</span>{% endif %}
+            {% if job.status == 'done' %}<a href="{{ url_for('antiplag.download_export', job_id=job.id) }}">Скачать ZIP</a>{% endif %}
+        </li>
+    {% endfor %}
+    </ul>
+</section>
+{% endif %}
+<div class="row g-4">
+    <section class="col-md-6"><div class="card card-body p-4">
+        <h2 class="h4">GitLab</h2>
+        <p class="text-body-secondary">Расписание настраивается отдельно для каждого источника.</p>
+        {{ gitlab_form() }}
+    </div></section>
+    <section class="col-md-6"><div class="card card-body p-4">
+        <h2 class="h4">ZIP-архив</h2>
+        <p class="text-body-secondary">Пути внутри ZIP имеют вид <code>источник/студент/задача/коммит/файл</code>.</p>
+        <form method="post" enctype="multipart/form-data" action="{{ url_for('antiplag.upload_zip') }}">
+            {{ hidden_csrf() }}
+            <label class="form-label d-block">Название<input class="form-control" name="name" maxlength="120" required></label>
+            <label class="form-label d-block">Архив с решениями<input class="form-control" type="file" name="archive" accept=".zip" required></label>
+            <button class="btn btn-primary mt-2">Загрузить ZIP</button>
+        </form>
+    </div></section>
+    <section class="col-md-6"><div class="card card-body p-4">
+        <h2 class="h4">Stash / FTP</h2>
+        <p class="text-body-secondary">Архивы Git bundle с коммитами до переписывания истории.</p>
+        <form method="post" action="{{ url_for('antiplag.save_stash') }}">
+            {{ hidden_csrf() }}
+            <label class="form-label d-block">Название<input class="form-control" name="name" maxlength="120" required></label>
+            <label class="form-label d-block">Адрес каталога Stash
+                <input class="form-control" type="url" name="address" placeholder="ftp://ftp/upload/курс/группа" required>
+            </label>
+            <details>
+                <summary>Учётные данные FTPS</summary>
+                <label class="form-label d-block">Имя пользователя<input class="form-control" name="username" autocomplete="off"></label>
+                <label class="form-label d-block">Пароль<input class="form-control" type="password" name="password" autocomplete="new-password"></label>
+            </details>
+            <button class="btn btn-primary mt-2">Добавить Stash</button>
+        </form>
+    </div></section>
+</div>
+{% endblock %}

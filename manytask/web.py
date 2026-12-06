@@ -59,6 +59,9 @@ def course_page() -> ResponseReturnValue:
         student_repo = session["gitlab"]["repo"]
         student_course_admin = session["gitlab"]["course_admin"]
 
+    from .antiplag.web.auth import current_admin
+
+    antiplag_admin = current_admin()
     rating_table = course.rating_table
 
     # update cache if more than 1h passed or in debug mode
@@ -100,6 +103,7 @@ def course_page() -> ResponseReturnValue:
         task_stats=tasks_stats,
         course_favicon=course.favicon,
         is_course_admin=student_course_admin,
+        show_antiplag=antiplag_admin is not None,
         cache_time=cache_delta,
     )
 
@@ -284,7 +288,11 @@ def create_project() -> ResponseReturnValue:
 
     gitlab_access_token: str = session["gitlab"]["oauth_access_token"]
     student = course.gitlab_api.get_authenticated_student(gitlab_access_token)
-    if secrets.compare_digest(request.form["secret"], course.admin_registration_secret):
+    admin_secret = course.admin_registration_secret
+    if (
+        admin_secret and admin_secret != course.registration_secret and admin_secret != "admin_registration_secret"
+        and secrets.compare_digest(request.form["secret"], admin_secret)
+    ):
         course.gitlab_api.make_reviewer(student)
 
     # Create use if needed

@@ -43,6 +43,7 @@ class ManytaskTaskConfig(BaseModel):
 
     score: int
     special: int = 0
+    allow_change: list[str] = Field(default_factory=list)
 
     is_bonus: bool = False
     is_special: bool = False

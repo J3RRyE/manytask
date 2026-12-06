@@ -1,0 +1,16 @@
+{% extends "antiplag/base.html" %}
+{% block panel %}
+<p>Фильтры получают <code>commit</code>. Пресеты получают <code>commit</code> или пару <code>left</code>, <code>right</code>.</p>
+<p>Значение <code>None</code> в <code>jobs</code> или <code>added_lines</code> означает, что источник не предоставил данные.</p>
+{% for title, attributes in types.items() %}
+<section class="mb-4">
+    <h2 class="h4"><code>{{ title }}</code></h2>
+    <table class="table table-sm">
+        <thead><tr><th>Тип</th><th>Поле</th><th>Описание</th></tr></thead>
+        <tbody>
+        {% for field, type, note in attributes %}<tr><td>{{ type }}</td><td><code>{{ field }}</code></td><td>{{ note }}</td></tr>{% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,139 @@
+{% extends "antiplag/base.html" %}
+{% block panel %}
+<div class="row g-4">
+    <section class="col-lg-7" aria-labelledby="create-run">
+        <div class="card card-body p-4">
+        <h2 class="h4 mb-3" id="create-run">Новый запуск</h2>
+        {% if not sources %}
+        <p>Перед запуском добавьте <a href="{{ url_for('antiplag.section', name='sources') }}">источник решений</a>.</p>
+        {% endif %}
+        <form method="post" action="{{ url_for('antiplag.enqueue_run') }}" id="run-form">
+            {{ hidden_csrf() }}
+            <div class="mb-3">
+                <label for="run-title" class="form-label">Название</label>
+                <input class="form-control" id="run-title" name="title" value="{{ initial.get('title', '') }}" maxlength="120" required>
+            </div>
+            <div class="row g-3 mb-3">
+                <div class="col-sm-6">
+                    <label class="form-label" for="preset">Пресет</label>
+                    <select class="form-select" name="preset" id="preset">
+                    {% for key, preset in presets.items() %}
+                        <option value="{{ key }}" data-modes="{{ preset.modes|join(',') }}"
+                                data-condition="{{ preset.condition }}"
+                                data-parameters="{{ preset.parameters()|join(', ') }}"
+                                {{ 'selected' if initial.get('preset') == key }}>{{ preset.caption }}</option>
+                    {% endfor %}
+                    {% for item in custom %}
+                        <option value="{{ item.name }}" {{ 'selected' if initial.get('preset') == item.name }}>{{ item.title }}</option>
+                    {% endfor %}
+                    </select>
+                </div>
+                <div class="col-sm-6">
+                    <label for="mode" class="form-label">Режим</label>
+                    <select class="form-select" name="mode" id="mode">
+                    {% for key, title in modes.items() %}
+                        <option value="{{ key }}" {{ 'selected' if initial.get('mode') == key }}>{{ title }}</option>
+                    {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="task">Задача</label>
+                {% if tasks %}
+                <select class="form-select" name="task" id="task">
+                    <option value="">Все задачи</option>
+                    {% for task, paths in tasks.items() %}
+                    <option value="{{ task }}" {{ 'selected' if initial.get('task') == task }}>{{ task }}</option>
+                    {% endfor %}
+                </select>
+                {% else %}
+                <input name="task" class="form-control" id="task" value="{{ initial.get('task', '') }}">
+                {% endif %}
+            </div>
+            {% if sources %}
+            <fieldset class="mb-3">
+                <legend class="fs-6">Источники решений</legend>
+                {% for source in sources %}
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" name="sources" value="{{ source.id }}"
+                           id="source-{{ source.id }}" {{ 'checked' if source.id in initial.get('sources', []) or (sources|length == 1 and not initial) }}>
+                    <label class="form-check-label" for="source-{{ source.id }}">{{ source.name }}</label>
+                </div>
+                {% endfor %}
+            </fieldset>
+            {% endif %}
+            <div class="mb-3">
+                <label class="form-label" for="args">Аргументы Python</label>
+                <textarea class="form-control font-monospace" id="args" name="args" rows="2"
+                          aria-describedby="preset-parameters" placeholder="words=['запрещённый текст']">{{ initial.get('args', '') }}</textarea>
+                <div id="preset-parameters" class="form-text"></div>
+            </div>
+            <div class="mb-3">
+                <label class="form-label" for="condition">Условие срабатывания</label>
+                <input class="form-control font-monospace" id="condition" name="condition" value="{{ initial.get('condition', 'value > 0') }}">
+                <div class="form-text"><code>value</code> — значение пресета, <code>result</code> — результат с деталями.</div>
+            </div>
+            <details class="mb-3" {% if initial.get('left','True') != 'True' or initial.get('right','True') != 'True' or initial.get('latest') %}open{% endif %}>
+                <summary>Фильтры коммитов</summary>
+                <div class="row g-3 mt-1">
+                    <div class="col-sm-6">
+                        <label class="form-label" for="left">Левая выборка</label>
+                        <input class="form-control font-monospace" name="left" id="left" value="{{ initial.get('left', 'True') }}">
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label" for="right">Правая выборка</label>
+                        <input class="form-control font-monospace" name="right" id="right" value="{{ initial.get('right', 'True') }}">
+                    </div>
+                </div>
+                <div class="form-text">Выражение получает <code>commit</code>. Пример <code>successful(commit) and branch(commit, 'submit/*')</code>.</div>
+                <div class="form-check mt-2">
+                    <input class="form-check-input" type="checkbox" name="latest" id="latest" {{ 'checked' if initial.get('latest') }}>
+                    <label class="form-check-label" for="latest">Только последний коммит каждого студента в выборке</label>
+                </div>
+            </details>
+            <button class="btn btn-primary" {{ 'disabled' if not sources }}>Запустить</button>
+            <details class="mt-3">
+                <summary>{{ 'Обновить шаблон' if initial_template else 'Сохранить параметры в шаблон' }}</summary>
+                {% if initial_template %}<input type="hidden" name="template_id" value="{{ initial_template }}">{% endif %}
+                <label class="form-label mt-2" for="new-template">Имя шаблона</label>
+                <div class="input-group">
+                    <input class="form-control" id="new-template" name="template_name" value="{{ initial.get('title', '') }}" maxlength="120">
+                    <button class="btn btn-outline-secondary" formaction="{{ url_for('antiplag.save_template') }}">Сохранить</button>
+                </div>
+            </details>
+        </form>
+        </div>
+    </section>
+    <div class="col-lg-5">
+        <section aria-labelledby="history">
+            <h2 class="h4" id="history">История запусков</h2>
+            <ul class="list-group mb-4">
+                {% for job in jobs %}
+                <li class="list-group-item d-flex gap-2 justify-content-between align-items-center">
+                    <a href="{{ url_for('antiplag.run_detail', job_id=job.id) }}">{{ job.payload.spec.title }}</a>
+                    {{ status_label(job.status) }}
+                </li>
+                {% else %}
+                <li class="list-group-item text-body-secondary">Запусков пока нет</li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% if templates %}
+        <section aria-labelledby="templates">
+            <h2 class="h4" id="templates">Шаблоны</h2>
+            <ul class="list-group">
+                {% for id, item in templates.items() %}
+                <li class="list-group-item">
+                    <a href="{{ url_for('antiplag.section', name='runs', template=id) }}">{{ item.title }}</a>
+                    <form method="post" class="d-inline" action="{{ url_for('antiplag.delete_template', template_id=id) }}">
+                        {{ hidden_csrf() }}<button class="btn btn-sm btn-link text-danger">Удалить</button>
+                    </form>
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
+    </div>
+</div>
+<script src="{{ url_for('static', filename='antiplag.js') }}" defer></script>
+{% endblock %}

@@ -412,6 +412,17 @@ class GitLabApi:
 
         return True
 
+    def is_antiplag_admin(self, user_id: int) -> bool:
+        """Проверить актуальную роль в группе преподавателей курса."""
+        if not self._course_group:
+            return False
+        try:
+            group = self._get_group_by_name(self._course_group)
+            member = group.members_all.get(user_id)
+            return bool(member.access_level >= gitlab.const.AccessLevel.MAINTAINER)
+        except (gitlab.GitlabError, requests.RequestException, RuntimeError, TypeError, AttributeError):
+            return False
+
     def _parse_user_to_student(
         self,
         user: dict[str, Any],
