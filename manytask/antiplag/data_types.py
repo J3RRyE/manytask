@@ -53,9 +53,3 @@ def make_record(name: str, definition: str) -> type[UserRecord]:
     members = parse_fields(definition)
     record = make_dataclass(name, list(members.items()), bases=(UserRecord,), frozen=True, slots=True)
     return cast(type[UserRecord], record)
-
-
-def record_field(record: object, name: str) -> object:
-    if isinstance(record, UserRecord) and any(field.name == name for field in fields(record)):
-        return getattr(record, name)
-    raise ValueError(f"Поле «{name}» недоступно для этого объекта")

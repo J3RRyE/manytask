@@ -9,12 +9,29 @@ from uuid import uuid4
 from flask import abort, flash, redirect, request, send_file, url_for
 from flask.typing import ResponseReturnValue
 
-from ..evaluation import Evaluation
+from ..catalog import MODES, PRESETS
+from ..python_rules import compile_expression, compile_script
 from ..run_output import read_rows
-from ..run_spec import RunSpec
-from ..storage import QueueJob
+from ..run_spec import RunSpec, bound_preset, preset_arguments
+from ..storage import QueueJob, ScriptSnapshot
 from . import bp, store
 from .pages import render, tasks
+
+
+def validate_run(spec: RunSpec, scripts: ScriptSnapshot) -> None:
+    preset = PRESETS.get(spec.preset)
+    if preset:
+        if spec.mode not in preset.modes:
+            raise ValueError("Этот пресет недоступен в выбранном режиме")
+        bound_preset(preset.handler, spec)
+    else:
+        custom = scripts["preset"].get(spec.preset)
+        if custom is None:
+            raise ValueError("Пресет не найден")
+        compile_script(custom)
+        preset_arguments(spec.args)
+    for expression in (spec.condition, spec.left, spec.right):
+        compile_expression(expression)
 
 
 def submitted_run() -> dict[str, Any]:
@@ -48,7 +65,7 @@ def submitted_run() -> dict[str, Any]:
     paths = published.get(spec.task, ())
     if spec.preset == "moss" and not paths:
         raise ValueError("Для MOSS выберите задачу с опубликованными масками allow_change")
-    Evaluation(spec, snapshot, moss_paths=paths)
+    validate_run(spec, snapshot)
     return {
         "spec": spec.model_dump(),
         "scripts": snapshot,
@@ -119,8 +136,6 @@ def moss_artifact(job_id: str, batch: str, filename: str) -> ResponseReturnValue
 
 @bp.get("/runs/<job_id>/repeat")
 def repeat_run(job_id: str) -> ResponseReturnValue:
-    from ..catalog import MODES, PRESETS
-
     job = get_run(job_id)
     return render(
         "runs",

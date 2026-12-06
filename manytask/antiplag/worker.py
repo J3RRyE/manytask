@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -21,11 +22,11 @@ from .comparison import unique_commits
 from .delivery import delivery_for
 from .delivery.archive import export_commits
 from .delivery.base import Source, TaskScope
-from .evaluation import Evaluation
 from .models import Commit
 from .moss.transport import StanfordMoss
 from .run_output import publish_output
 from .run_spec import RunSpec
+from .sandbox import calculate
 from .settings import data_root, gitlab_hosts, moss_accounts
 from .storage import QueueJob, Storage
 
@@ -92,12 +93,14 @@ def process(storage: Storage, job: QueueJob, *, moss_enabled: bool = True) -> di
     with TemporaryDirectory(dir=storage.root) as temporary:
         artifacts = Path(temporary)
         transport = StanfordMoss(accounts, artifacts) if accounts else None
-        evaluator = Evaluation(spec, job.payload["scripts"], transport, moss_paths=tuple(job.payload["paths"]))
         commits = unique_commits(
             commits_for(storage, sources, scope, hosts, task_names=tuple(job.payload.get("task_names", ())))
         )
         output = storage.root / "runs" / job.id
-        return publish_output(output, evaluator.calculate(commits), settings, artifacts)
+        with closing(
+            calculate(spec, job.payload["scripts"], commits, transport, moss_paths=tuple(job.payload["paths"]))
+        ) as rows:
+            return publish_output(output, rows, settings, artifacts)
 
 
 def export_source(storage: Storage, job: QueueJob, hosts: frozenset[str]) -> dict[str, Any]:

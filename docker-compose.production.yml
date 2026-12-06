@@ -5,6 +5,7 @@ volumes:
     cache:
     solutions:
     antiplag:
+    antiplag-sandbox-socket:
 
     acme:
     certs:
@@ -63,7 +64,34 @@ services:
         restart: always
         env_file: .env
         command: ["python", "-m", "manytask.antiplag.worker"]
+        environment:
+            ANTIPLAG_SANDBOX_SOCKET: /run/antiplag-sandbox/runtime.sock
+        depends_on:
+            antiplag-sandbox:
+                condition: service_started
         healthcheck:
             disable: true
         volumes:
             - antiplag:/app/.antiplag
+            - antiplag-sandbox-socket:/run/antiplag-sandbox:ro
+
+    antiplag-sandbox:
+        image: manytask/manytask:latest
+        restart: always
+        command: ["python", "-B", "-m", "manytask.antiplag.sandbox_server"]
+        network_mode: "none"
+        ipc: "none"
+        read_only: true
+        cap_drop: [ALL]
+        cap_add: [SETUID, SETGID, KILL]
+        security_opt: ["no-new-privileges:true"]
+        pids_limit: 2
+        mem_limit: 1g
+        cpus: 1.0
+        volumes:
+            - antiplag-sandbox-socket:/run/antiplag-sandbox
+        tmpfs:
+            - /cache:ro,noexec,nosuid,nodev,size=1m
+            - /solutions:ro,noexec,nosuid,nodev,size=1m
+        healthcheck:
+            disable: true

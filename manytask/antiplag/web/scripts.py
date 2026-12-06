@@ -4,8 +4,7 @@ from flask import abort, flash, redirect, request, url_for
 from flask.typing import ResponseReturnValue
 
 from ..catalog import PRESETS
-from ..python_rules import PythonRules, script_name
-from ..storage import ScriptSnapshot
+from ..python_rules import compile_script, script_name
 from . import bp, store
 
 
@@ -20,14 +19,12 @@ def save_script(kind: str) -> ResponseReturnValue:
     title = request.form.get("title", "").strip()
     code = request.form.get("code", "")
 
-    def validate(proposed: ScriptSnapshot) -> None:
-        PythonRules({}, types=proposed["type"]).function(code)
-
     try:
         script_name(name)
         if name in PRESETS or len(name) > 80 or not title or len(title) > 120:
             raise ValueError("Укажите уникальное имя и заголовок длиной до 120 символов")
-        store().save_script(kind, name, title, code, validate=validate)
+        compile_script(code)
+        store().save_script(kind, name, title, code)
         flash("Скрипт сохранён", "success")
     except (ValueError, SyntaxError) as error:
         flash(str(error), "danger")

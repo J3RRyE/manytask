@@ -32,6 +32,9 @@ class MossOptions:
     language: str = "cc"
     ignore_limit: int = 1_000_000
     identities: dict[int, dict[str, str]] = field(default_factory=dict, repr=False)
+    file_globs: tuple[str, ...] = ()
+    separator: str = ""
+    commit_indexes: dict[int, int] = field(default_factory=dict, repr=False)
 
 
 class MossUnavailable(ValueError):

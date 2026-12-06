@@ -5,19 +5,8 @@ from flask.typing import ResponseReturnValue
 
 from ..catalog import PRESETS
 from ..data_types import BUILTIN_TYPES, parse_fields
-from ..python_rules import PythonRules, script_name
-from ..storage import ScriptSnapshot
+from ..python_rules import script_name
 from . import bp, store
-
-
-def validate_existing_rules(proposed: ScriptSnapshot) -> None:
-    rules = PythonRules({}, types=proposed["type"])
-    for kind in ("function", "filter", "preset"):
-        for name, code in proposed[kind].items():
-            try:
-                rules.function(code)
-            except (ValueError, SyntaxError) as error:
-                raise ValueError(f"Изменение типа несовместимо со скриптом «{name}»: {error}") from None
 
 
 @bp.post("/types")
@@ -30,7 +19,7 @@ def save_type() -> ResponseReturnValue:
             raise ValueError("Укажите уникальное имя типа до 80 символов")
         parsed = parse_fields(definition)
         schema = "\n".join(f"{field}: {kind.__name__}" for field, kind in parsed.items())
-        store().save_script("type", name, name, schema, validate=validate_existing_rules)
+        store().save_script("type", name, name, schema)
         flash("Тип сохранён", "success")
     except ValueError as error:
         flash(str(error), "danger")

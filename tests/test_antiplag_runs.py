@@ -3,8 +3,11 @@
 import io
 import json
 import re
+import sys
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
@@ -21,6 +24,9 @@ from manytask.antiplag.presets.speed import lines_per_minute
 from manytask.antiplag.python_rules import PythonRules
 from manytask.antiplag.run_output import publish_output
 from manytask.antiplag.run_spec import RunSpec
+from manytask.antiplag.sandbox import MossRelay, calculate, decode_calculation
+from manytask.antiplag.sandbox_files import FilesRelay
+from manytask.antiplag.sandbox_wire import moss_fingerprint
 from manytask.antiplag.storage import Storage
 from manytask.antiplag.web.pages import task_paths
 from manytask.antiplag.worker import execute
@@ -28,6 +34,20 @@ from manytask.config import ManytaskTaskConfig
 
 
 SCRIPTS = {"function": {}, "filter": {}, "preset": {}}
+
+
+@pytest.fixture
+def protocol_worker(monkeypatch):
+    """Run the wire protocol on test data without requiring a local isolation tool."""
+    project = str(Path(__file__).resolve().parents[1])
+    entry = (
+        f"import runpy, sys; sys.path.insert(0, {project!r}); "
+        "runpy.run_module('manytask.antiplag.sandbox_runtime', run_name='__main__')"
+    )
+    monkeypatch.delenv("ANTIPLAG_SANDBOX_SOCKET", raising=False)
+    monkeypatch.setattr(
+        "manytask.antiplag.sandbox_process._sandbox_command", lambda: [sys.executable, "-I", "-c", entry]
+    )
 
 
 def commit(student="alice", sha="first", text="banned banned", **kwargs):
@@ -64,7 +84,9 @@ def execute_next(storage, expected):
     return job
 
 
-def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(flask_test_app, antiplag_store, monkeypatch):
+def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(
+    flask_test_app, antiplag_store, monkeypatch, protocol_worker
+):
     monkeypatch.setattr("manytask.antiplag.worker.protect_memory", lambda job: None)
     client = flask_test_app.test_client()
     assert client.get("/admin/antiplag").status_code == 403
@@ -186,25 +208,39 @@ def test_shared_templates_are_updated_without_task(flask_test_app, antiplag_stor
     assert storage.templates()[key]["title"] == "After"
 
 
-@pytest.mark.parametrize(
-    "script",
-    [
-        "def run(value):\n    import os\n    return value",
-        "def run(value):\n    return value.__class__",
-        "def run(value):\n    return '{0.__class__}'.format(value)",
-        "def run(value):\n    value.files['x'] = 'y'\n    return value",
-    ],
-)
-def test_custom_python_rejects_capabilities_outside_rule_runtime(script):
-    with pytest.raises(ValueError):
-        PythonRules({}).function(script)
-
-
 def test_user_functions_filters_and_preset_share_namespace():
     scripts = {
         "function": {"exceeds": "def run(value, limit):\n    return value > limit"},
         "filter": {"submitted": "def run(commit):\n    return successful(commit)"},
-        "preset": {"custom_regex": "def run(commit, pattern):\n    return count_regex(commit, pattern).value"},
+        "preset": {
+            "custom_regex": """
+import re
+from dataclasses import dataclass
+from functools import wraps
+
+@dataclass
+class Counts:
+    value: int
+
+def keep_signature(fn):
+    @wraps(fn)
+    def wrapped(*args, **kwargs):
+        return fn(*args, **kwargs)
+    return wrapped
+
+@keep_signature
+def run(commit, pattern):
+    hits = 0
+    for text in commit.files.values():
+        hits += len(re.findall(pattern, text))
+    result = Counts(hits)
+    match result:
+        case Counts(value=value) if submitted(commit):
+            return value
+        case _:
+            return 0
+"""
+        },
     }
     row = commit(jobs=(Job(1, "grade", "success"),))
     spec = RunSpec(
@@ -220,8 +256,75 @@ def test_user_functions_filters_and_preset_share_namespace():
     assert result.result == 2 and result.matches
 
 
-def test_admin_custom_type_is_frozen_with_the_queued_run(flask_test_app, antiplag_store, monkeypatch):
+def test_sandbox_reads_snapshot_and_loads_scripts_only_when_used(protocol_worker):
+    class Files(Mapping):
+        accesses = 0
+
+        def __getitem__(self, path):
+            self.accesses += 1
+            if path != "solution.cpp":
+                raise KeyError(path)
+            return "full snapshot"
+
+        def __iter__(self):
+            return iter(("solution.cpp",))
+
+        def __len__(self):
+            return 1
+
+    files = Files()
+    row = replace(commit(), files=files)
+    spec = RunSpec(title="Lazy", preset="banwords", mode="single", sources=["zip"], args="words=['banned']")
+    scripts = {**SCRIPTS, "filter": {"unused": "import unavailable_fixture_lib\ndef run(commit): return True"}}
+    (result,) = calculate(spec, scripts, [row], None)
+    assert result.matches and files.accesses == 0
+
+    scripts["preset"] = {"copy": "def run(commit): return commit.files['solution.cpp']"}
+    custom = spec.model_copy(update={"preset": "copy", "args": "", "condition": "value == 'full snapshot'"})
+    (result,) = calculate(custom, scripts, [row], None)
+    assert result.matches and result.result == "full snapshot" and files.accesses == 1
+
+
+def test_moss_relay_uses_exact_scoped_commits_and_certifies_only_its_results():
+    class Transport:
+        def compare(self, submissions, options):
+            assert submissions == {7: "left", 8: "right"}
+            return {(7, 8): MossResult(85, 75, 12, batch="fixture")}
+
+    rows = [
+        replace(commit(), participant_id=f"{text}/alice", files={"solution.cpp": text, "hidden.cpp": "private"})
+        for text in ("left", "right")
+    ]
+    spec = RunSpec(title="MOSS", preset="moss", mode="between", task="task_0_0", sources=["zip"])
+    relay = MossRelay(Transport(), TaskScope(spec.task, ("solution.cpp",)), FilesRelay(rows), spec)
+    reply = relay.compare(
+        {
+            "members": [[7, 0], [8, 1]],
+            "language": "cc",
+            "ignore_limit": 10,
+            "file_globs": ["*.cpp"],
+            "separator": "",
+        }
+    )
+    assert reply["event"] == "moss_results"
+    trusted = MossResult(85, 75, 12, batch="fixture")
+    packet = {
+        "indices": [0, 1],
+        "result": {"value": "untrusted"},
+        "matches": True,
+        "skipped": False,
+        "moss_receipt": moss_fingerprint(trusted),
+    }
+    assert decode_calculation(packet, rows, relay).result == trusted
+    with pytest.raises(ValueError, match="вне запуска"):
+        relay.members([[7, 0], [8, 2]])
+    assert decode_calculation(packet, rows, None).result == {"value": "untrusted"}
+    assert decode_calculation({**packet, "moss_receipt": "0" * 64}, rows, relay).result == {"value": "untrusted"}
+
+
+def test_admin_custom_type_is_frozen_with_the_queued_run(flask_test_app, antiplag_store, monkeypatch, protocol_worker):
     monkeypatch.setattr("manytask.antiplag.worker.protect_memory", lambda job: None)
+    monkeypatch.setenv("ANTIPLAG_PRIVATE_TEST", "parent only")
     client = flask_test_app.test_client()
     token = sign_in(client)
     storage = antiplag_store
@@ -233,7 +336,15 @@ def test_admin_custom_type_is_frozen_with_the_queued_run(flask_test_app, antipla
         "csrf": token,
         "name": "with_score",
         "title": "Score",
-        "code": "def run(commit):\n    row = Score(value=3, comment='check')\n    return row",
+        "code": """
+import os
+
+assert "ANTIPLAG_PRIVATE_TEST" not in os.environ
+
+def run(commit):
+    print("Ordinary script output")
+    return Score(value=3, comment="check")
+""",
     }
     assert client.post("/admin/antiplag/scripts/preset", data=preset).status_code == 302
     source = Source("zip", "ZIP", "zip")
@@ -263,7 +374,7 @@ def test_admin_custom_type_is_frozen_with_the_queued_run(flask_test_app, antipla
         assert json.loads(archive.read("findings.jsonl"))["value"] == {"value": 3, "comment": "check"}
 
 
-def test_custom_types_validate_schema_and_field_access(flask_test_app, antiplag_store):
+def test_custom_types_validate_schema_and_resolve_fields_at_runtime(flask_test_app, antiplag_store):
     client = flask_test_app.test_client()
     data = {"name": "Score", "definition": "comment: str"}
     assert client.post("/admin/antiplag/types", data=data).status_code == 403
@@ -271,7 +382,10 @@ def test_custom_types_validate_schema_and_field_access(flask_test_app, antiplag_
     assert client.post("/admin/antiplag/types", data=data).status_code == 400
     data["csrf"] = token
     client.post("/admin/antiplag/types", data=data)
-    client.post("/admin/antiplag/types", data={**data, "definition": "comment: str\ncomment: int"})
+    invalid = client.post(
+        "/admin/antiplag/types", data={**data, "definition": "comment: str\ncomment: int"}, follow_redirects=True
+    )
+    assert "Поле «comment» указано несколько раз".encode() in invalid.data
     script = {
         "csrf": token,
         "name": "with_comment",
@@ -279,16 +393,16 @@ def test_custom_types_validate_schema_and_field_access(flask_test_app, antiplag_
         "code": "def run(commit):\n    return Score('check').comment == 'check'",
     }
     assert client.post("/admin/antiplag/scripts/filter", data=script).status_code == 302
-    edit = client.post("/admin/antiplag/types", data={**data, "definition": "label: str"}, follow_redirects=True)
-    assert "несовместимо со скриптом «with_comment»".encode() in edit.data
-    assert antiplag_store.script_snapshot()["type"] == {"Score": "comment: str"}
+    edit = client.post("/admin/antiplag/types", data={**data, "definition": "label: str"})
+    assert edit.status_code == 302
+    assert antiplag_store.script_snapshot()["type"] == {"Score": "label: str"}
 
     rules = PythonRules({}, types={"Score": "comment: str"})
     pred = rules.predicate("result.comment == 'check'")
     record = rules.namespace["Score"]("check")
     assert pred(result=record)
     assert public_result({"scores": [record]}) == {"scores": [{"comment": "check"}]}
-    with pytest.raises(ValueError, match="недоступно"):
+    with pytest.raises(AttributeError, match="comment"):
         pred(result=commit())
     with pytest.raises(ValueError, match="ожидает тип str"):
         rules.namespace["Score"](1)
@@ -312,7 +426,10 @@ def test_partial_stash_combines_with_full_gitlab_but_does_not_hide_conflicting_c
 
 def test_pair_mode_selects_unique_between_and_within_pairs():
     rows = [commit("alice", "1"), commit("alice", "2"), commit("bob", "3")]
-    always = lambda **_: True
+
+    def always(**_):
+        return True
+
     args = {"title": "Pair", "preset": "custom_p", "sources": ["zip"]}
     within = RunSpec(**args, mode="within")
     between = RunSpec(**args, mode="between")
@@ -762,7 +879,7 @@ def test_moss_account_tab_requires_admin_and_csrf(flask_test_app, antiplag_store
     assert antiplag_store.load_moss_accounts() == ()
 
 
-def test_moss_worker_prefers_saved_accounts_and_honors_no_moss(tmp_path, monkeypatch):
+def test_moss_worker_prefers_saved_accounts_and_honors_no_moss(tmp_path, monkeypatch, protocol_worker):
     from manytask.antiplag import worker
 
     store = Storage(tmp_path)
@@ -785,6 +902,7 @@ def test_moss_worker_prefers_saved_accounts_and_honors_no_moss(tmp_path, monkeyp
             seen.append(account_ids)
 
         def compare(self, submissions, options):
+            assert submissions and all("banned banned" in text for text in submissions.values())
             return {(0, 1): MossResult(70, 65, 20)}
 
     monkeypatch.setattr(worker, "StanfordMoss", MockTransport)
