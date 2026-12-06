@@ -247,6 +247,8 @@ def report_score() -> ResponseReturnValue:
 @requires_ready
 def get_score() -> ResponseReturnValue:
     course: Course = current_app.course  # type: ignore
+    if course.googledoc_api is None:
+        return "Scores are unavailable on this mirror", 503
 
     # ----- get and validate request parameters ----- #
     if "task" not in request.form:

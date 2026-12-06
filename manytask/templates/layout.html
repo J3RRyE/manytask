@@ -58,12 +58,14 @@
                     <li class="nav-item">
                         <a class="nav-link px-3 active" aria-current="page" href="#">Assignments</a>
                     </li>
+                    {% if student_repo_url %}
                     <li class="nav-item">
                         <a class="nav-link px-3" target="_blank" href="{{ student_repo_url }}">My&nbsp;Repo</a>
                     </li>
                     <li class="nav-item">
                         <a class="nav-link px-3" target="_blank" href="{{ student_ci_url }}">My&nbsp;Submits</a>
                     </li>
+                    {% endif %}
                     {% if show_antiplag %}
                     <li class="nav-item">
                         <a class="nav-link px-3" href="{{ url_for('antiplag.section') }}">Антиплагиат</a>
@@ -89,10 +91,12 @@
             </div>
 
             <div class="dropdown text-end d-flex align-items-center justify-content-center">
+                {% if scores_available | default(true) %}
                 <div class="total_score round d-flex flex-column align-items-center justify-content-center ms-2 me-2">
                     <span class="fs-7">{{ solved_score_string }}/{{ current_course.deadlines.max_score_started }}</span>
                     <span class="fs-7">{{ solved_percent }}% ({{ approved_percent }}%)</span>
                 </div>
+                {% endif %}
 
                 <a href="#" class="d-block link-body-emphasis text-decoration-none dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">
                     {#                        <img src="https://github.com/mdo.png" alt="mdo" width="32" height="32" class="rounded-circle">#}

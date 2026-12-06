@@ -1,12 +1,14 @@
 import logging
 import secrets
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from urllib.parse import quote
 
 import flask.sessions
 import gitlab
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
-from flask import Blueprint, Response, current_app, redirect, render_template, request, session, url_for
+from flask import Blueprint, Response, abort, current_app, redirect, render_template, request, session, url_for
 from flask.typing import ResponseReturnValue
 
 from . import glab
@@ -41,6 +43,39 @@ def format_review_status(status: TaskReviewStatus) -> bool | None:
     return None
 
 
+@dataclass(frozen=True)
+class PageScores:
+    available: bool = False
+    scores: dict[str, int] = field(default_factory=dict)
+    reviews: dict[str, bool | None] = field(default_factory=dict)
+    stats: dict[str, float] = field(default_factory=dict)
+    bonus: int = 0
+    cache_age: timedelta | None = None
+
+
+def load_page_scores(course: Course, username: str) -> PageScores:
+    if course.googledoc_api is None:
+        return PageScores()
+    rating_table = course.rating_table
+    try:
+        cache_time = datetime.fromisoformat(str(rating_table.get_scores_update_timestamp()))
+        cache_delta = datetime.now(tz=cache_time.tzinfo) - cache_time
+    except ValueError:
+        cache_delta = timedelta(days=365)
+    if course.debug or cache_delta.total_seconds() > 3600:
+        rating_table.update_cached_scores()
+        cache_time = datetime.fromisoformat(str(rating_table.get_scores_update_timestamp()))
+        cache_delta = datetime.now(tz=cache_time.tzinfo) - cache_time
+    return PageScores(
+        available=True,
+        scores=rating_table.get_scores(username),
+        reviews={name: format_review_status(item.status) for name, item in rating_table.get_reviews(username).items()},
+        stats=rating_table.get_stats(),
+        bonus=rating_table.get_bonus_score(username),
+        cache_age=cache_delta,
+    )
+
+
 @bp.route("/")
 def course_page() -> ResponseReturnValue:
     course: Course = current_app.course  # type: ignore
@@ -62,24 +97,9 @@ def course_page() -> ResponseReturnValue:
     from .antiplag.web.auth import current_admin
 
     antiplag_admin = current_admin()
-    rating_table = course.rating_table
-
-    # update cache if more than 1h passed or in debug mode
-    try:
-        cache_time = datetime.fromisoformat(str(rating_table.get_scores_update_timestamp()))
-        cache_delta = datetime.now(tz=cache_time.tzinfo) - cache_time
-    except ValueError:
-        cache_delta = timedelta(days=365)
-    if course.debug or cache_delta.total_seconds() > 3600:
-        rating_table.update_cached_scores()
-        cache_time = datetime.fromisoformat(str(rating_table.get_scores_update_timestamp()))
-        cache_delta = datetime.now(tz=cache_time.tzinfo) - cache_time
-
-    # get scores
-    tasks_scores = rating_table.get_scores(student_username)
-    task_reviews = {name: format_review_status(value.status) for name, value in rating_table.get_reviews(student_username).items()}
-    task_merge_requests = dict()
-    tasks_stats = rating_table.get_stats()
+    if current_app.config.get("MANYTASK_READ_ONLY"):
+        student_course_admin = antiplag_admin is not None
+    grades = load_page_scores(course, student_username)
 
     return render_template(
         "tasks.html",
@@ -88,23 +108,24 @@ def course_page() -> ResponseReturnValue:
         course_name=course.name,
         current_course=course,
         gitlab_url=course.gitlab_api.base_url,
-        gdoc_url=course.googledoc_api.get_spreadsheet_url(),
-        show_allscores=course.show_allscores,
+        gdoc_url=course.googledoc_api.get_spreadsheet_url() if course.googledoc_api else None,
+        show_allscores=course.show_allscores and grades.available,
+        scores_available=grades.available,
         student_repo_url=student_repo,
-        student_ci_url=f"{student_repo}/pipelines",
+        student_ci_url=f"{student_repo}/pipelines" if student_repo else None,
         manytask_version=course.manytask_version,
         links=course.config.ui.links or dict(),
-        scores=tasks_scores,
-        reviews=task_reviews,
-        merge_requests=task_merge_requests,
-        approved_score=sum([score for task, score in tasks_scores.items() if task_reviews.get(task, False)]),
-        bonus_score=rating_table.get_bonus_score(student_username),
+        scores=grades.scores,
+        reviews=grades.reviews,
+        merge_requests={},
+        approved_score=sum(score for task, score in grades.scores.items() if grades.reviews.get(task)),
+        bonus_score=grades.bonus,
         now=get_current_time(),
-        task_stats=tasks_stats,
+        task_stats=grades.stats,
         course_favicon=course.favicon,
         is_course_admin=student_course_admin,
         show_antiplag=antiplag_admin is not None,
-        cache_time=cache_delta,
+        cache_time=grades.cache_age,
     )
 
 
@@ -114,6 +135,10 @@ def get_solutions() -> ResponseReturnValue:
 
     if not course.config:
         return redirect(url_for("web.not_ready"))
+    if current_app.config.get("MANYTASK_READ_ONLY"):
+        from .antiplag.web.auth import current_admin
+
+        abort(404 if current_admin() else 403)
 
     if current_app.debug:
         student_course_admin = True  # request.args.get('admin', None) is not None
@@ -167,6 +192,7 @@ def signup() -> ResponseReturnValue:
             course_favicon=course.favicon,
             manytask_version=course.manytask_version,
             base_url=course.gitlab_api.base_url,
+            read_only=current_app.config.get("MANYTASK_READ_ONLY", False),
         )
 
     # ----  register a new user ---- #
@@ -229,7 +255,6 @@ def login_finish() -> ResponseReturnValue:
         return redirect(url_for("web.login"))
 
     gitlab_access_token: str = gitlab_oauth_token["access_token"]
-    gitlab_refresh_token: str = gitlab_oauth_token["refresh_token"]
     # gitlab_openid_user = oauth.gitlab.parse_id_token(
     #     gitlab_oauth_token,
     #     nonce='', claims_options={'iss': {'essential': False}}
@@ -239,22 +264,23 @@ def login_finish() -> ResponseReturnValue:
     # TODO do not return 502 (raise_for_status below)
     student = course.gitlab_api.get_authenticated_student(gitlab_access_token)
 
-    # save user in session
-    session["gitlab"] = {
-        "oauth_access_token": gitlab_access_token,
-        "oauth_refresh_token": gitlab_refresh_token,
+    read_only = current_app.config.get("MANYTASK_READ_ONLY")
+    group = current_app.config.get("MANYTASK_STUDENTS_URL")
+    repo = f"{group.rstrip('/')}/{quote(student.username, safe='')}" if group else None
+    identity = {
         "username": student.username,
         "user_id": student.id,
         "course_admin": student.course_admin,
-        "repo": student.repo,
+        "repo": repo if read_only else student.repo,
         "version": SESSION_VERSION,
     }
+    if not read_only:
+        identity.update(oauth_access_token=gitlab_access_token, oauth_refresh_token=gitlab_oauth_token["refresh_token"])
+    session["gitlab"] = identity
     session.permanent = True
-
-    if course.gitlab_api.get_project(student) is None:
+    if not read_only and course.gitlab_api.get_project(student) is None:
         return redirect(url_for("web.create_project"))
-    else:
-        return redirect(url_for("web.course_page"))
+    return redirect(url_for("web.course_page"))
 
 @bp.route("/create_project", methods=["GET", "POST"])
 def create_project() -> ResponseReturnValue:

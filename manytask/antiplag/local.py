@@ -13,7 +13,6 @@ from flask import redirect, render_template, url_for
 from flask.typing import ResponseReturnValue
 
 from ..course import Course
-from ..gdoc import GoogleDocApi
 from ..glab import GitLabApi
 from ..main import CustomFlask
 from ..solutions import SolutionsApi
@@ -44,7 +43,7 @@ def local_app(config_path: Path | None = None, root: Path | None = None) -> Cust
     )
     app.secret_key = local_secret(storage.root, "local-session.key").read_text().strip()
     app.course = Course(
-        cast(GoogleDocApi, None),
+        None,
         GitLabApi("https://gitlab.manytask.org", "", "", "", ""),
         SolutionsApi(base_folder=str(storage.root / "reported-solutions")),
         "",

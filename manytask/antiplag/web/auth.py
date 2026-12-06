@@ -40,7 +40,9 @@ def current_admin() -> str | None:
         if isinstance(token, str) and store().valid_session(session_key(token), int(time.time())):
             return "local-admin"
     gitlab = session.get("gitlab")
-    if not isinstance(gitlab, dict) or gitlab.get("course_admin") is not True:
+    if not isinstance(gitlab, dict):
+        return None
+    if not current_app.config.get("MANYTASK_READ_ONLY") and gitlab.get("course_admin") is not True:
         return None
     user_id, username = gitlab.get("user_id"), gitlab.get("username")
     if type(user_id) is not int or not isinstance(username, str) or not username:

@@ -10,6 +10,7 @@
                 with {{ base_url }}
             </a>
 
+            {% if not read_only %}
             <br>
             <span>OR</span>
             <br>
@@ -71,6 +72,7 @@
 
                 <button class="btn btn-primary w-100 py-2 mt-2" type="submit" value="Register">Sign up</button>
             </form>
+            {% endif %}
         </div>
     </div>
 
