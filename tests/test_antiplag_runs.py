@@ -325,18 +325,30 @@ def test_stanford_batch_limit_retries_accounts_before_splitting(monkeypatch):
 
 
 def test_moss_does_not_resubmit_when_an_accepted_report_is_unavailable(monkeypatch):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
     from manytask.antiplag.moss import transport
 
     submissions = []
 
-    def send(account_id, *_):
-        submissions.append(account_id)
-        return "http://moss.stanford.edu/results/7/123456/"
+    def send(data):
+        if data.startswith(b"moss "):
+            submissions.append(int(data.splitlines()[0].split()[1]))
+        if data == b"end\n":
+            raise OSError("the connection already closed after returning the URL")
+
+    @contextmanager
+    def connect(*_args, **_kwargs):
+        connection = Mock()
+        connection.sendall.side_effect = send
+        connection.makefile.return_value = io.BytesIO(b"yes\nhttp://moss.stanford.edu/results/7/123456/\n")
+        yield connection
 
     def fetch(_):
         raise MossUnavailable("report unavailable")
 
-    monkeypatch.setattr(transport.StanfordMoss, "send", staticmethod(send))
+    monkeypatch.setattr(transport.socket, "create_connection", connect)
     monkeypatch.setattr(transport, "report_results", fetch)
     provider = transport.StanfordMoss((123, 456))
     for _ in range(2):

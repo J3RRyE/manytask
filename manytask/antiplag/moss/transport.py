@@ -3,6 +3,7 @@
 import json
 import re
 import socket
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from pathlib import Path
@@ -243,7 +244,8 @@ class StanfordMoss:
                     connection.sendall(payload)
                 connection.sendall(b"query 0 Manytask\n")
                 result = response.readline(4096).strip().decode("ascii", errors="replace")
-                connection.sendall(b"end\n")
+                with suppress(OSError):
+                    connection.sendall(b"end\n")
                 if BATCH_LIMIT.search(result):
                     raise MossBatchRejected("Сервер MOSS отклонил размер пачки")
                 return result
