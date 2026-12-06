@@ -4,6 +4,7 @@ version: "3.8"
 volumes:
     cache:
     solutions:
+    antiplag:
 
     acme:
     certs:
@@ -42,7 +43,7 @@ services:
             - /var/run/docker.sock:/var/run/docker.sock:ro
 
     manytask:
-        image: manytask/manytask:latest  # set SPECIFIC version you'll use
+        image: ${MANYTASK_IMAGE:-manytask/manytask:latest}
         container_name: manytask
         restart: always
         expose:
@@ -55,3 +56,14 @@ services:
         volumes:
             - cache:/cache
             - solutions:/solutions
+            - antiplag:/app/.antiplag
+
+    antiplag-worker:
+        image: ${MANYTASK_IMAGE:-manytask/manytask:latest}
+        restart: always
+        env_file: .env
+        command: ["python", "-m", "manytask.antiplag.worker"]
+        healthcheck:
+            disable: true
+        volumes:
+            - antiplag:/app/.antiplag

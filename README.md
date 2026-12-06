@@ -158,3 +158,7 @@ Originally was developed at gitlab as [shad-ts](https://gitlab.com/slon/shad-ts/
 * [Vadim Mazaev](https://github.com/GreenRiverRUS) - updates for python course, 2019-2020
 * Nikita Bondartsev - minor updates for python course, 2020-2021
 * [Konstantin Chernyshev](https://github.com/k4black) - updates for python course, massive refactor and moving to github, 2020-2024
+
+## Antiplagiarism
+
+See the [admin panel and worker setup](docs/antiplag.md).

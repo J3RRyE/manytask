@@ -16,3 +16,16 @@ services:
             - ./manytask/:/app/manytask
             - .tmp/cache/:/cache
             - .tmp/solutions/:/solutions
+            - ./.antiplag/:/app/.antiplag
+
+    antiplag-worker:
+        build:
+            dockerfile: Dockerfile
+            context: .
+        env_file: .env
+        command: ["python", "-m", "manytask.antiplag.worker"]
+        healthcheck:
+            disable: true
+        volumes:
+            - ./manytask/:/app/manytask
+            - ./.antiplag/:/app/.antiplag
