@@ -1,6 +1,7 @@
 """Регрессии админского контура, очереди и вычислений."""
 
 import io
+import json
 import re
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ from manytask.antiplag.moss.transport import MossOptions, MossUnavailable, Repor
 from manytask.antiplag.presets.moss import MossResult
 from manytask.antiplag.presets.speed import lines_per_minute
 from manytask.antiplag.python_rules import PythonRules
+from manytask.antiplag.run_output import publish_output
 from manytask.antiplag.run_spec import RunSpec
 from manytask.antiplag.storage import Storage
 from manytask.antiplag.worker import execute
@@ -333,26 +335,123 @@ def test_result_archive_can_restore_partial_metadata_with_moss_artifacts(tmp_pat
     assert imported.files == original.files and imported.metadata == original.metadata
 
 
-def test_moss_archive_links_pair_and_exact_payloads(tmp_path, monkeypatch):
+@pytest.fixture
+def moss_report_pages():
+    root = "http://moss.stanford.edu/results/7/123456/"
+    bitmap = "http://moss.stanford.edu/bitmaps/tm_0_99.gif"
+    return root, {
+        root: (
+            b"<a href='https://example.org'>external</a><script>alert(1)</script>"
+            b"<table><tr><td><a href='match0.html'>submission_2 (12%)</a><td>submission_0 (34%)<td>19</table>"
+        ),
+        root
+        + "match0.html": (
+            b"<frameset><frame src='match0-top.html'><frame src='match0-0.html'><frame src='match0-1.html'></frameset>"
+        ),
+        root + "match0-top.html": b"<a href='match0-0.html#hit' target='left'>match</a>",
+        root + "match0-0.html": f"<pre id='hit'>left code</pre><img src='{bitmap}'>".encode(),
+        root + "match0-1.html": b"<pre>right code</pre>",
+        bitmap: b"GIF89afixture",
+    }
+
+
+def test_moss_archive_links_pair_and_exact_payloads(tmp_path, monkeypatch, moss_report_pages):
     from manytask.antiplag.moss import transport
 
-    root = "http://moss.stanford.edu/results/7/123456/"
-    pages = {
-        root: "<table><tr><td><a href='match0.html'>submission_2 (12%)</a><td>submission_0 (34%)<td>19</table>",
-        root + "match0.html": "<frameset><frame src='match0-0.html'></frameset>",
-        root + "match0-0.html": "<pre>fixture matching code</pre>",
-    }
-    monkeypatch.setattr(transport.StanfordMoss, "send", staticmethod(lambda *args: root))
-    monkeypatch.setattr(transport, "fetch_report", lambda url: pages[url])
-    provider = transport.StanfordMoss((123,), tmp_path)
+    root, pages = moss_report_pages
+    monkeypatch.setattr(transport.StanfordMoss, "send", staticmethod(lambda *args: root.rstrip("/")))
+    monkeypatch.setattr(transport, "fetch_resource", lambda url, limit: (pages[url], "utf-8"))
+    artifacts = tmp_path / "batches"
+    provider = transport.StanfordMoss((123,), artifacts)
     identities = {0: {"sha": "sha-0"}, 2: {"sha": "sha-2"}}
     results = MossComparison(provider, MossOptions(identities=identities)).compare({0: "left", 2: "right"}, {(0, 2)})
     result = results[0, 2]
     assert (result.left_alias, result.right_alias, result.left_percent) == (0, 2, 34)
-    batch = tmp_path / result.batch
-    assert (batch / "submission_0.txt").read_bytes() == b"left"
-    assert '"0": {"sha": "sha-0"}' in (batch / "options.json").read_text()
-    assert "fixture matching code" in (batch / "match0-0.html.txt").read_text()
+    output = tmp_path / "output"
+    summary = publish_output(output, iter(()), {}, artifacts)
+    assert summary["moss_archives"] == 1 and not summary.get("moss_archive_failed")
+    batch = f"moss-artifacts/{result.batch}/"
+    report = batch + "report/"
+    with ZipFile(output / "result.zip") as archive:
+        assert archive.read(batch + "submission_0.txt") == b"left"
+        assert b'"0": {"sha": "sha-0"}' in archive.read(batch + "options.json")
+        index = archive.read(report + "index.html")
+        assert b'href="match0.html"' in index and b"example.org" not in index and b"alert(1)" not in index
+        frames = archive.read(report + "match0.html")
+        assert all(f'src="match0-{part}.html"'.encode() in frames for part in ("top", "0", "1"))
+        assert b'href="match0-0.html#hit"' in archive.read(report + "match0-top.html")
+        assert b'src="tm_0_99.gif"' in archive.read(report + "match0-0.html")
+        assert b"right code" in archive.read(report + "match0-1.html")
+        assert archive.read(report + "tm_0_99.gif") == b"GIF89afixture"
+
+
+@pytest.mark.parametrize(
+    "failure, message",
+    [("unreachable", "match0-1.html"), ("foreign", "вне каталога"), ("missing", "не содержит ссылку")],
+)
+def test_moss_unavailable_detail_keeps_scores_and_marks_zip_incomplete(
+    tmp_path, monkeypatch, moss_report_pages, failure, message
+):
+    from manytask.antiplag.moss import transport
+
+    root, pages = moss_report_pages
+    calls = []
+    if failure == "foreign":
+        pages[root] = pages[root].replace(b"'match0.html'", b"'https://example.org/match0.html'")
+    if failure == "missing":
+        pages[root] = pages[root].replace(b"<a href='match0.html'>", b"").replace(b"(12%)</a>", b"(12%)")
+
+    def send(account_id, *_):
+        calls.append(account_id)
+        return root
+
+    def fetch(url, _limit):
+        if failure == "unreachable" and url.endswith("/match0-1.html"):
+            raise MossUnavailable("unavailable")
+        return pages[url], "utf-8"
+
+    monkeypatch.setattr(transport.StanfordMoss, "send", staticmethod(send))
+    monkeypatch.setattr(transport, "fetch_resource", fetch)
+    artifacts = tmp_path / "batches"
+    provider = transport.StanfordMoss((123, 456), artifacts)
+    result = provider.compare({0: "left", 2: "right"}, MossOptions())[2, 0]
+    assert result.left_percent == 12 and calls == [123]
+    output = tmp_path / "output"
+    assert publish_output(output, iter(()), {}, artifacts)["moss_archive_failed"] == 1
+    with ZipFile(output / "result.zip") as archive:
+        batch = f"moss-artifacts/{result.batch}/"
+        assert batch + "report/index.html" not in archive.namelist()
+        assert message in archive.read(batch + "archive-error.txt").decode()
+
+
+@pytest.mark.parametrize("archive_stats", [{}, {"moss_archives": 1}, {"moss_archive_failed": 1}])
+def test_moss_run_shows_instructions_for_its_report_format(tmp_path, archive_stats):
+    client = local_app(root=tmp_path).test_client()
+    sign_in(client, tmp_path)
+    storage = Storage(tmp_path)
+    run_id = storage.enqueue_run({"spec": {"title": "MOSS", "preset": "moss"}})
+    storage.claim()
+    storage.finish(run_id, summary={"moss_matches": 1, **archive_stats})
+    batch = "a" * 32
+    folder = storage.root / "runs" / run_id
+    legacy = folder / "moss-artifacts" / batch / "report.html.txt"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text("<table></table>")
+    (folder / "moss.jsonl").write_text(
+        json.dumps(
+            {
+                "commits": [],
+                "value": {"batch": batch, "left_alias": 0, "right_alias": 1},
+            }
+        )
+        + "\n"
+    )
+    response = client.get(f"/admin/antiplag/runs/{run_id}?view=moss")
+    assert response.status_code == 200
+    assert (b"report/index.html" in response.data) == bool(archive_stats.get("moss_archives"))
+    assert (b"report.html.txt" in response.data) == (not archive_stats)
+    saved = client.get(f"/admin/antiplag/runs/{run_id}/moss/{batch}/report.html.txt")
+    assert saved.status_code == 200 and saved.mimetype == "text/plain"
 
 
 def test_full_diff_is_authoritative_when_scope_projection_claims_extra_additions():

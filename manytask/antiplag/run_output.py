@@ -62,12 +62,12 @@ def publish_output(
         staging.mkdir(mode=0o700)
         summary = _write_output(staging, calculations, settings, artifacts)
         staging.rename(folder)
-    return vars(summary)
+    return summary
 
 
 def _write_output(
     folder: Path, calculations: Iterator[Calculation], settings: dict[str, Any], artifacts: Path | None
-) -> RunSummary:
+) -> dict[str, int]:
     written: set[tuple[str, str | None, str]] = set()
     owners: dict[str, str] = {}
     summary = RunSummary()
@@ -97,13 +97,21 @@ def _write_output(
         moss.flush()
         archive.write(folder / "findings.jsonl", "findings.jsonl")
         archive.write(folder / "moss.jsonl", "moss.jsonl")
+        totals = dict(vars(summary))
         if artifacts is not None and any(artifacts.iterdir()):
             saved = folder / "moss-artifacts"
             copytree(artifacts, saved)
-            for path in sorted(saved.glob("*/*")):
-                archive.write(path, f"moss-artifacts/{path.relative_to(saved)}")
-        archive.writestr("run.json", encode({"summary": vars(summary), "settings": settings}))
-    return summary
+            for path in sorted(saved.rglob("*")):
+                if path.is_file():
+                    archive.write(path, f"moss-artifacts/{path.relative_to(saved)}")
+            for summary_key, pattern in (
+                ("moss_archives", "*/report/index.html"),
+                ("moss_archive_failed", "*/archive-error.txt"),
+            ):
+                if count := sum(1 for _ in saved.glob(pattern)):
+                    totals[summary_key] = count
+        archive.writestr("run.json", encode({"summary": totals, "settings": settings}))
+    return totals
 
 
 def result_line(row: Calculation) -> str:

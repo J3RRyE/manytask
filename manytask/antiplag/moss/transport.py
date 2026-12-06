@@ -6,18 +6,19 @@ import socket
 from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import requests
 
 from ..presets.moss import MossResult
+from .report import BITMAP, MATCH_PAGE, ReportCopyError, save_report
 
 
 HOST = "moss.stanford.edu"
 PORT = 7690
-REPORT_FILE = re.compile(r"match[0-9]+(?:-(?:top|[01]))?\.html")
 ALIAS = re.compile(r"submission_(\d+)\s*\((\d+)%\)")
+RESULT_PATH = re.compile(r"/results/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+(?:/|\.html)?")
 LANGUAGES = frozenset(
     "c cc java ml pascal ada lisp scheme haskell fortran ascii vhdl perl matlab python mips "
     "prolog spice vb csharp modula2 a8086 javascript plsql".split()
@@ -53,7 +54,7 @@ class ReportParser(HTMLParser):
         elif tag == "a" and self.detail is None:
             href = dict(attrs).get("href") or ""
             candidate = urlsplit(href).path.rsplit("/", 1)[-1]
-            if REPORT_FILE.fullmatch(candidate):
+            if MATCH_PAGE.fullmatch(candidate):
                 self.detail = candidate
 
     def handle_endtag(self, tag: str) -> None:
@@ -80,17 +81,61 @@ class ReportParser(HTMLParser):
             )
 
 
-def fetch_report(url: str) -> str:
-    address = urlsplit(url)
-    if address.scheme not in ("http", "https") or address.netloc != HOST or not address.path.startswith("/results/"):
-        raise MossUnavailable("MOSS не вернул адрес отчёта")
+def report_address(url: str) -> str:
     try:
-        response = requests.get(url, timeout=15, allow_redirects=False)
-        if response.status_code != 200:
-            raise MossUnavailable("Отчёт MOSS недоступен")
+        address = urlsplit(url)
+    except ValueError:
+        raise MossUnavailable("MOSS не вернул адрес отчёта") from None
+    if (
+        address.scheme not in ("http", "https")
+        or address.netloc != HOST
+        or not RESULT_PATH.fullmatch(address.path)
+        or address.query
+        or address.fragment
+    ):
+        raise MossUnavailable("MOSS не вернул адрес отчёта")
+    if not address.path.endswith(("/", ".html")):
+        return address._replace(path=address.path + "/").geturl()
+    return url
+
+
+def fetch_resource(url: str, limit: int) -> tuple[bytes, str]:
+    try:
+        with requests.get(url, timeout=15, allow_redirects=False, stream=True) as response:
+            if response.status_code != 200:
+                raise MossUnavailable("Отчёт MOSS недоступен")
+            data = bytearray()
+            for chunk in response.iter_content(chunk_size=65536):
+                data.extend(chunk)
+                if len(data) > limit:
+                    raise MossUnavailable("Ресурс отчёта MOSS слишком велик")
+            return bytes(data), response.encoding or "utf-8"
     except requests.RequestException:
         raise MossUnavailable("Отчёт MOSS недоступен") from None
-    return response.text
+
+
+def fetch_report(url: str) -> str:
+    data, encoding = fetch_resource(report_address(url), 16 * 1024 * 1024)
+    try:
+        return data.decode(encoding, errors="replace")
+    except LookupError:
+        return data.decode("utf-8", errors="replace")
+
+
+def fetch_bitmap(url: str) -> bytes:
+    address = urlsplit(url)
+    if (
+        address.scheme not in ("http", "https")
+        or address.netloc != HOST
+        or not BITMAP.fullmatch(address.path)
+        or address.query
+        or address.fragment
+    ):
+        raise MossUnavailable("Некорректный адрес графики отчёта MOSS")
+    data, _ = fetch_resource(url, 128 * 1024)
+    if not data.startswith((b"GIF87a", b"GIF89a")):
+        raise MossUnavailable("Некорректная графика отчёта MOSS")
+    return data
 
 
 def report_results(url: str) -> tuple[dict[tuple[int, int], MossResult], str]:
@@ -115,17 +160,17 @@ class StanfordMoss:
         batch = self._record_batch(submissions, options)
         for account_id in self._accounts_for_batch():
             try:
-                url = self.send(account_id, submissions, options)
+                url = report_address(self.send(account_id, submissions, options))
                 matches, report = report_results(url)
-                if batch is None:
-                    return matches
-                self._record_report(batch, url, report, matches)
-                return {
-                    (left, right): replace(result, batch=batch.name, left_alias=left, right_alias=right)
-                    for (left, right), result in matches.items()
-                }
             except (OSError, MossUnavailable):
                 continue
+            if batch is None:
+                return matches
+            self._record_report(batch, url, report, {result.detail for result in matches.values()})
+            return {
+                (left, right): replace(result, batch=batch.name, left_alias=left, right_alias=right)
+                for (left, right), result in matches.items()
+            }
         raise MossUnavailable("Аккаунты MOSS не смогли обработать пачку")
 
     def _accounts_for_batch(self) -> tuple[int, ...]:
@@ -151,29 +196,11 @@ class StanfordMoss:
         return folder
 
     @staticmethod
-    def _record_report(
-        folder: Path,
-        url: str,
-        report: str,
-        matches: dict[tuple[int, int], MossResult],
-    ) -> None:
-        (folder / "report.html.txt").write_text(report, encoding="utf-8")
-        base = url if url.endswith(("/", ".html")) else url + "/"
-        details = {row.detail for row in matches.values() if row.detail}
-        for detail in sorted(details):
-            try:
-                text = fetch_report(urljoin(base, detail))
-            except MossUnavailable:
-                continue
-            (folder / (detail + ".txt")).write_text(text, encoding="utf-8")
-            parts = {match[0] for match in REPORT_FILE.finditer(text)} - details
-            for part in sorted(parts):
-                filename = folder / (part + ".txt")
-                if not filename.exists():
-                    try:
-                        filename.write_text(fetch_report(urljoin(base, part)), encoding="utf-8")
-                    except MossUnavailable:
-                        continue
+    def _record_report(folder: Path, url: str, report: str, matches: set[str | None]) -> None:
+        try:
+            save_report(folder, url, report, matches, fetch_report, fetch_bitmap)
+        except ReportCopyError as error:
+            (folder / "archive-error.txt").write_text(str(error), encoding="utf-8")
 
     @staticmethod
     def send(account_id: int, submissions: dict[int, str], options: MossOptions) -> str:
