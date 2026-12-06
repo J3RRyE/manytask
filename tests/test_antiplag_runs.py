@@ -14,7 +14,6 @@ from manytask.antiplag.comparison import candidates, unique_commits
 from manytask.antiplag.delivery.archive import ArchiveDelivery, write_commit
 from manytask.antiplag.delivery.base import Source, TaskScope
 from manytask.antiplag.evaluation import Evaluation, public_result
-from manytask.antiplag.local import local_app
 from manytask.antiplag.models import AddedLine, Commit, Job
 from manytask.antiplag.moss import MossComparison
 from manytask.antiplag.moss.transport import MossBatchRejected, MossOptions, MossUnavailable, ReportParser
@@ -46,18 +45,8 @@ def csrf(response):
     return re.search(rb'name="csrf" value="([^"]+)"', response.data)[1].decode()
 
 
-def sign_in(client, root):
-    response = client.get("/admin/antiplag/local-login")
-    assert (
-        client.post(
-            "/admin/antiplag/local-login",
-            data={
-                "csrf": csrf(response),
-                "password": (root / "local-admin.key").read_text().strip(),
-            },
-        ).status_code
-        == 302
-    )
+def sign_in(client):
+    assert client.get("/login_finish").location == "/"
     return csrf(client.get("/admin/antiplag/section/sources"))
 
 
@@ -70,14 +59,12 @@ def execute_next(storage, expected):
     return job
 
 
-def test_local_dashboard_runs_zip_and_rejects_replayed_session(tmp_path, monkeypatch):
+def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(mirror, mirror_store, monkeypatch):
     monkeypatch.setattr("manytask.antiplag.worker.protect_memory", lambda job: None)
-    root = tmp_path / "data"
-    app = local_app(root=root)
-    client = app.test_client()
+    client = mirror.test_client()
     assert client.get("/admin/antiplag").status_code == 403
     assert client.post("/admin/antiplag/sources/stash").status_code == 403
-    token = sign_in(client, root)
+    token = sign_in(client)
     assert "Антиплагиат".encode() in client.get("/").data
     assert client.post("/admin/antiplag/runs", data={}).status_code == 400
     data = io.BytesIO()
@@ -92,7 +79,7 @@ def test_local_dashboard_runs_zip_and_rejects_replayed_session(tmp_path, monkeyp
         },
     )
     assert response.status_code == 302
-    storage = Storage(root)
+    storage = mirror_store
     execute_next(storage, "sync")
     source = storage.sources()[0]
     response = client.post(
@@ -116,35 +103,33 @@ def test_local_dashboard_runs_zip_and_rejects_replayed_session(tmp_path, monkeyp
     assert exported.status_code == 200
     with ZipFile(io.BytesIO(exported.data)) as archive:
         assert "solutions/alice/task_0_0/first/files/solution.cpp" in archive.namelist()
-    old = client.get_cookie(app.config["SESSION_COOKIE_NAME"])
-    assert client.post("/admin/antiplag/local-logout", data={"csrf": token}).status_code == 302
-    client.set_cookie(old.key, old.value)
+    monkeypatch.setattr(mirror.course.gitlab_api, "is_course_admin", lambda user_id: False)
     assert client.get(response.location + "/zip").status_code == 403
 
 
 @pytest.mark.parametrize(
-    "role,live,expected", [(True, True, 200), (True, False, 403), (False, True, 403), (1, True, 403)]
+    "role,live,expected", [(True, True, 200), (True, False, 403), (False, True, 200), (1, True, 403)]
 )
-def test_gitlab_admin_gate_requires_boolean_role_and_live_check(tmp_path, monkeypatch, role, live, expected):
-    app = local_app(root=tmp_path)
-    app.config["ANTIPLAG_LOCAL_ADMIN"] = False
-    monkeypatch.setattr(app.course.gitlab_api, "is_antiplag_admin", lambda user_id: live)
-    with app.test_client() as client:
+@pytest.mark.parametrize("read_only", [True, False])
+def test_course_admin_status_controls_dashboard_and_antiplag(mirror, monkeypatch, role, live, expected, read_only):
+    with mirror.test_client() as client:
+        sign_in(client)
+        mirror.config["MANYTASK_READ_ONLY"] = read_only
+        monkeypatch.setattr(mirror.course.gitlab_api, "is_course_admin", lambda user_id: live)
         with client.session_transaction() as session:
-            session["gitlab"] = {"user_id": 1, "username": "reviewer", "course_admin": role}
+            session["gitlab"] = {**session["gitlab"], "course_admin": role}
+        assert (">Антиплагиат</a>".encode() in client.get("/").data) == (expected == 200)
         assert client.get("/admin/antiplag").status_code == expected
-        assert client.get("/admin/antiplag/local-login").status_code == 404
 
 
-def test_gitlab_token_is_write_only_and_edits_enqueue_followup(tmp_path):
-    app = local_app(root=tmp_path)
-    client = app.test_client()
-    csrf_token = sign_in(client, tmp_path)
+def test_gitlab_token_is_write_only_and_edits_enqueue_followup(mirror, mirror_store):
+    client = mirror.test_client()
+    csrf_token = sign_in(client)
     path = "/admin/antiplag/sources/gitlab"
     token = "fixture-secret-token"
     args = {"csrf": csrf_token, "group": "https://gitlab.manytask.org/groups/students", "name": "Source"}
     assert client.post(path, data={**args, "token": token}).status_code == 302
-    store = Storage(tmp_path)
+    store = mirror_store
     first = store.claim()
     assert first and first.kind == "sync"
     source = store.sources()[0]
@@ -154,11 +139,10 @@ def test_gitlab_token_is_write_only_and_edits_enqueue_followup(tmp_path):
     assert token.encode() not in client.get("/admin/antiplag/section/sources").data
 
 
-def test_shared_templates_are_updated_without_task(tmp_path):
-    app = local_app(root=tmp_path)
-    view = app.test_client()
-    token = sign_in(view, tmp_path)
-    storage = Storage(tmp_path)
+def test_shared_templates_are_updated_without_task(mirror, mirror_store):
+    view = mirror.test_client()
+    token = sign_in(view)
+    storage = mirror_store
     storage.save_source(Source("zip", "ZIP", "zip"))
     fields = {
         "csrf": token,
@@ -222,11 +206,11 @@ def test_user_functions_filters_and_preset_share_namespace():
     assert result.result == 2 and result.matches
 
 
-def test_admin_custom_type_is_frozen_with_the_queued_run(tmp_path, monkeypatch):
+def test_admin_custom_type_is_frozen_with_the_queued_run(mirror, mirror_store, monkeypatch):
     monkeypatch.setattr("manytask.antiplag.worker.protect_memory", lambda job: None)
-    client = local_app(root=tmp_path).test_client()
-    token = sign_in(client, tmp_path)
-    storage = Storage(tmp_path)
+    client = mirror.test_client()
+    token = sign_in(client)
+    storage = mirror_store
     type_data = {"csrf": token, "name": "Score", "definition": "value: int\ncomment: str"}
     assert client.post("/admin/antiplag/types", data=type_data).status_code == 302
     page = client.get("/admin/antiplag/section/types")
@@ -265,11 +249,11 @@ def test_admin_custom_type_is_frozen_with_the_queued_run(tmp_path, monkeypatch):
         assert json.loads(archive.read("findings.jsonl"))["value"] == {"value": 3, "comment": "check"}
 
 
-def test_custom_types_validate_schema_and_field_access(tmp_path):
-    client = local_app(root=tmp_path).test_client()
+def test_custom_types_validate_schema_and_field_access(mirror, mirror_store):
+    client = mirror.test_client()
     data = {"name": "Score", "definition": "comment: str"}
     assert client.post("/admin/antiplag/types", data=data).status_code == 403
-    token = sign_in(client, tmp_path)
+    token = sign_in(client)
     assert client.post("/admin/antiplag/types", data=data).status_code == 400
     data["csrf"] = token
     client.post("/admin/antiplag/types", data=data)
@@ -283,7 +267,7 @@ def test_custom_types_validate_schema_and_field_access(tmp_path):
     assert client.post("/admin/antiplag/scripts/filter", data=script).status_code == 302
     edit = client.post("/admin/antiplag/types", data={**data, "definition": "label: str"}, follow_redirects=True)
     assert "несовместимо со скриптом «with_comment»".encode() in edit.data
-    assert Storage(tmp_path).script_snapshot()["type"] == {"Score": "comment: str"}
+    assert mirror_store.script_snapshot()["type"] == {"Score": "comment: str"}
 
     rules = PythonRules({}, types={"Score": "comment: str"})
     pred = rules.predicate("result.comment == 'check'")
@@ -579,10 +563,10 @@ def test_moss_unavailable_detail_keeps_scores_and_marks_zip_incomplete(
 
 
 @pytest.mark.parametrize("archive_stats", [{}, {"moss_archives": 1}, {"moss_archive_failed": 1}])
-def test_moss_run_shows_instructions_for_its_report_format(tmp_path, archive_stats):
-    client = local_app(root=tmp_path).test_client()
-    sign_in(client, tmp_path)
-    storage = Storage(tmp_path)
+def test_moss_run_shows_instructions_for_its_report_format(mirror, mirror_store, archive_stats):
+    client = mirror.test_client()
+    sign_in(client)
+    storage = mirror_store
     run_id = storage.enqueue_run({"spec": {"title": "MOSS", "preset": "moss"}})
     storage.claim()
     storage.finish(run_id, summary={"moss_matches": 1, **archive_stats})
@@ -644,11 +628,10 @@ def test_per_source_refresh_intervals_and_manual_mode(tmp_path):
     assert storage.job(storage.sync("manual")).status == "queued"
 
 
-def test_gitlab_admin_can_change_frequency_without_enqueuing_refresh(tmp_path):
-    app = local_app(root=tmp_path)
-    client = app.test_client()
-    token = sign_in(client, tmp_path)
-    storage = Storage(tmp_path)
+def test_gitlab_admin_can_change_frequency_without_enqueuing_refresh(mirror, mirror_store):
+    client = mirror.test_client()
+    token = sign_in(client)
+    storage = mirror_store
     group = "https://gitlab.manytask.org/students"
     source = Source("live", "Live", "gitlab", group, "fixture-token")
     storage.save_source(source, queue_refresh=False)
@@ -738,31 +721,31 @@ def test_daily_mode_does_not_repeat_a_refresh_that_already_ran_today(tmp_path):
     assert len(storage.jobs("sync", target=source.id)) == 2
 
 
-def test_moss_account_tab_requires_admin_and_csrf(tmp_path):
-    client = local_app(root=tmp_path).test_client()
+def test_moss_account_tab_requires_admin_and_csrf(mirror, mirror_store):
+    client = mirror.test_client()
     page = "/admin/antiplag/section/moss"
     action = "/admin/antiplag/moss/accounts"
     assert client.get(page).status_code == 403
     assert client.post(action, data={"accounts": "45678901"}).status_code == 403
 
-    key = sign_in(client, tmp_path)
+    key = sign_in(client)
     assert client.post(action, data={"accounts": "45678901"}).status_code == 400
-    assert Storage(tmp_path).load_moss_accounts() is None
+    assert mirror_store.load_moss_accounts() is None
 
     response = client.post(
         action, data={"csrf": key, "accounts": "45678901,\n 56789012, 45678901"}, follow_redirects=True
     )
     assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
     assert b"45678901" not in response.data and b"56789012" not in response.data
-    assert Storage(tmp_path).load_moss_accounts() == (45678901, 56789012)
+    assert mirror_store.load_moss_accounts() == (45678901, 56789012)
 
     response = client.post(action, data={"csrf": key, "accounts": "67890123, invalid"}, follow_redirects=True)
     assert "Укажите положительные числовые ID".encode() in response.data
     assert b"67890123" not in response.data and b"invalid" not in response.data
-    assert Storage(tmp_path).load_moss_accounts() == (45678901, 56789012)
+    assert mirror_store.load_moss_accounts() == (45678901, 56789012)
 
     assert client.post(action, data={"csrf": key, "action": "clear"}).status_code == 302
-    assert Storage(tmp_path).load_moss_accounts() == ()
+    assert mirror_store.load_moss_accounts() == ()
 
 
 def test_moss_worker_prefers_saved_accounts_and_honors_no_moss(tmp_path, monkeypatch):

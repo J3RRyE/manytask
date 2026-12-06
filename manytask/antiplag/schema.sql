@@ -35,5 +35,3 @@ CREATE TABLE IF NOT EXISTS moss_settings (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     accounts TEXT NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS local_sessions (id TEXT PRIMARY KEY, expires INTEGER NOT NULL);

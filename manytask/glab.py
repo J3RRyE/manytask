@@ -109,17 +109,13 @@ class GitLabApi:
         return new_user  # type: ignore
 
     def _get_group_by_name(self, group_name: str) -> gitlab.v4.objects.Group:
-        short_group_name = group_name.split("/")[-1]
-        group_name_with_spaces = " / ".join(group_name.split("/"))
-
+        """Получить группу по её полному пути или ID."""
         try:
-            return next(  # type: ignore
-                group
-                for group in self._gitlab.groups.list(get_all=True, search=group_name)
-                if group.name == short_group_name and group.full_name == group_name_with_spaces
-            )
-        except StopIteration:
-            raise RuntimeError(f"Unable to find group {group_name}")
+            return self._gitlab.groups.get(group_name, timeout=5, obey_rate_limit=False)
+        except gitlab.GitlabGetError as error:
+            if error.response_code == 404:
+                raise RuntimeError(f"Unable to find group {group_name}") from error
+            raise
 
     def _get_project_by_name(self, project_name: str) -> gitlab.v4.objects.Project:
         short_project_name = project_name.split("/")[-1]
@@ -400,26 +396,13 @@ class GitLabApi:
         except gitlab.GitlabCreateError:
             logger.info(f"Access is already granted for {student.username} on new fork")
 
-    def _check_is_course_admin(self, user_id: int) -> bool:
-        try:
-            admin_group = self._get_group_by_name(self._course_group)
-            admin_group_member = admin_group.members_all.get(user_id)
-        except Exception:
-            return False
-
-        if not admin_group_member:
-            return False
-
-        return True
-
-    def is_antiplag_admin(self, user_id: int) -> bool:
-        """Проверить актуальную роль в группе преподавателей курса."""
+    def is_course_admin(self, user_id: int) -> bool:
+        """Проверить текущее членство в группе администраторов курса."""
         if not self._course_group:
             return False
         try:
-            group = self._get_group_by_name(self._course_group)
-            member = group.members_all.get(user_id)
-            return bool(member.access_level >= gitlab.const.AccessLevel.MAINTAINER)
+            group = self._gitlab.groups.get(self._course_group, lazy=True)
+            return bool(group.members_all.get(user_id, timeout=5, obey_rate_limit=False))
         except (gitlab.GitlabError, requests.RequestException, RuntimeError, TypeError, AttributeError):
             return False
 
@@ -432,7 +415,7 @@ class GitLabApi:
             username=user["username"],
             name=user["name"],
             repo=self.get_url_for_repo(user["username"]),
-            course_admin=self._check_is_course_admin(user["id"]),
+            course_admin=self.is_course_admin(user["id"]),
         )
 
     def get_students_by_username(
@@ -469,7 +452,7 @@ class GitLabApi:
         oauth_token: str,
     ) -> Student:
         headers = {"Authorization": "Bearer " + oauth_token}
-        response = requests.get(f"{self.base_url}/api/v4/user", headers=headers)
+        response = requests.get(f"{self.base_url}/api/v4/user", headers=headers, timeout=5)
         response.raise_for_status()
         return self._parse_user_to_student(response.json())
 

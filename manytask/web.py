@@ -24,15 +24,28 @@ bp = Blueprint("web", __name__)
 
 
 def valid_session(user_session: flask.sessions.SessionMixin) -> bool:
+    identity = user_session.get("gitlab")
+    if not isinstance(identity, dict):
+        return False
+    version = identity.get("version")
+    username = identity.get("username")
     return (
-        "gitlab" in user_session
-        and "version" in user_session["gitlab"]
-        and user_session["gitlab"]["version"] >= SESSION_VERSION
-        and "username" in user_session["gitlab"]
-        and "user_id" in user_session["gitlab"]
-        and "repo" in user_session["gitlab"]
-        and "course_admin" in user_session["gitlab"]
+        isinstance(version, (int, float))
+        and version >= SESSION_VERSION
+        and isinstance(username, str)
+        and bool(username)
+        and type(identity.get("user_id")) is int
+        and "repo" in identity
+        and type(identity.get("course_admin")) is bool
     )
+
+
+def current_course_admin(course: Course) -> str | None:
+    """Вернуть имя действующего администратора из штатной сессии GitLab."""
+    if not valid_session(session):
+        return None
+    identity = session["gitlab"]
+    return identity["username"] if course.gitlab_api.is_course_admin(identity["user_id"]) else None
 
 
 def format_review_status(status: TaskReviewStatus) -> bool | None:
@@ -86,19 +99,13 @@ def course_page() -> ResponseReturnValue:
     if current_app.debug:
         student_username = "guest"
         student_repo = course.gitlab_api.get_url_for_repo(student_username)
-        student_course_admin = True  # request.args.get('admin', None) is not None
     else:
         if not valid_session(session):
             return redirect(url_for("web.signup"))
         student_username = session["gitlab"]["username"]
         student_repo = session["gitlab"]["repo"]
-        student_course_admin = session["gitlab"]["course_admin"]
 
-    from .antiplag.web.auth import current_admin
-
-    antiplag_admin = current_admin()
-    if current_app.config.get("MANYTASK_READ_ONLY"):
-        student_course_admin = antiplag_admin is not None
+    student_course_admin = current_course_admin(course) is not None
     grades = load_page_scores(course, student_username)
 
     return render_template(
@@ -124,7 +131,6 @@ def course_page() -> ResponseReturnValue:
         task_stats=grades.stats,
         course_favicon=course.favicon,
         is_course_admin=student_course_admin,
-        show_antiplag=antiplag_admin is not None,
         cache_time=grades.cache_age,
     )
 
@@ -135,20 +141,13 @@ def get_solutions() -> ResponseReturnValue:
 
     if not course.config:
         return redirect(url_for("web.not_ready"))
-    if current_app.config.get("MANYTASK_READ_ONLY"):
-        from .antiplag.web.auth import current_admin
-
-        abort(404 if current_admin() else 403)
-
-    if current_app.debug:
-        student_course_admin = True  # request.args.get('admin', None) is not None
-    else:
-        if not valid_session(session):
-            return redirect(url_for("web.signup"))
-        student_course_admin = session["gitlab"]["course_admin"]
-
-    if not student_course_admin:
-        return "Possible only for admins", 403
+    read_only = current_app.config.get("MANYTASK_READ_ONLY")
+    if not read_only and not valid_session(session):
+        return redirect(url_for("web.signup"))
+    if current_course_admin(course) is None:
+        abort(403)
+    if read_only:
+        abort(404)
 
     # ----- get and validate request parameters ----- #
     if "task" not in request.args:

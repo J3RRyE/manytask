@@ -1,17 +1,14 @@
 # Антиплагиат
 
-Вкладка доступна администраторам курса с ролью Maintainer или Owner в группе преподавателей.
+Вкладка доступна администраторам курса после обычного входа через GitLab.
 
-## Локальный запуск
+## Запуск
 
-Установите зависимости Manytask и Git. Из корня репозитория запустите приложение и воркер в двух терминалах.
+Запустите [штатный Manytask](../README.md#production) и воркер с тем же каталогом данных антиплагиата.
 
 ```sh
-python -m manytask.antiplag.local --port 5050
-python -m manytask.antiplag.worker --no-moss
+python -m manytask.antiplag.worker
 ```
-
-[Локальный вход](http://127.0.0.1:5050/admin/antiplag/local-login) принимает ключ из `.antiplag/local-admin.key`. Передайте `--course-config /path/to/.manytask.yml`, чтобы загрузить задачи курса.
 
 В Docker веб-приложение и сервис `antiplag-worker` используют один том в `/app/.antiplag`. В production задайте в `MANYTASK_IMAGE` образ со включённым антиплагиатом. Для другого пути задайте одинаковый `ANTIPLAG_DIR` в обоих процессах.
 
@@ -43,8 +40,8 @@ python -m manytask.antiplag.worker --no-moss
 смонтированному только для чтения. Отключите `FLASK_DEBUG`. Для OAuth зарегистрируйте HTTPS-адрес
 зеркала с путём `/login_finish` и правами `openid email profile read_user`.
 
-В `GITLAB_COURSE_GROUP` укажите группу ролей зеркала. Для `GITLAB_ADMIN_TOKEN` достаточно
-`read_api` с доступом к её участникам. Вкладка антиплагиата доступна Maintainer и Owner. GitLab
+В `GITLAB_COURSE_GROUP` укажите штатную группу администраторов курса. Для `GITLAB_ADMIN_TOKEN` достаточно
+`read_api` с доступом к её участникам. GitLab
 учебных репозиториев подключается отдельно как источник решений со своим read-only токеном.
 
 Зеркало показывает задачи и дедлайны. Регистрация, создание проектов и обновления курса отключены.

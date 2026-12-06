@@ -1,45 +1,8 @@
-import logging.config
-from pathlib import Path
+from types import SimpleNamespace
 
+import gitlab
 import pytest
-
-from manytask.glab import GitLabApi, Student
-from manytask.main import create_app
-
-
-@pytest.fixture
-def mirror(monkeypatch, tmp_path):
-    settings = {
-        "MANYTASK_READ_ONLY_COURSE": str(Path(__file__).with_name(".manytask.test.yml")),
-        "MANYTASK_STUDENTS_URL": "https://course-gitlab.example/students",
-        "FLASK_SECRET_KEY": "test-key",
-        "REGISTRATION_SECRET": "registration",
-        "ADMIN_REGISTRATION_SECRET": "admin-registration",
-        "TESTER_TOKEN": "tester",
-        "CACHE_DIR": str(tmp_path / "cache"),
-        "SOLUTIONS_DIR": str(tmp_path / "solutions"),
-        "ANTIPLAG_DIR": str(tmp_path / "antiplag"),
-        "GITLAB_URL": "https://gitlab.example",
-        "GITLAB_ADMIN_TOKEN": "read-api",
-        "GITLAB_COURSE_GROUP": "",
-        "GITLAB_COURSE_PUBLIC_REPO": "",
-        "GITLAB_COURSE_STUDENTS_GROUP": "",
-        "GITLAB_CLIENT_ID": "mirror-client",
-        "GITLAB_CLIENT_SECRET": "mirror-secret",
-        "GDOC_ACCOUNT_CREDENTIALS_BASE64": "unused-in-mirror",
-    }
-    for key, value in settings.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.setattr(logging.config, "dictConfig", lambda config: None)
-    app = create_app()
-    app.testing = True
-    monkeypatch.setattr(app.oauth.gitlab, "authorize_access_token", lambda: {"access_token": "fixture"})
-    monkeypatch.setattr(
-        GitLabApi,
-        "get_authenticated_student",
-        lambda api, token: Student(1, "teacher", "Test Teacher", course_admin=True),
-    )
-    return app
+from gitlab.v4.objects import GroupManager
 
 
 def test_mirror_oauth_and_live_course_role(mirror, monkeypatch):
@@ -47,6 +10,7 @@ def test_mirror_oauth_and_live_course_role(mirror, monkeypatch):
     base = "https://manytask.example"
     assert client.get("/", base_url=base).location == "/signup"
     assert client.get("/admin/antiplag/local-login", base_url=base).status_code == 404
+    assert client.post("/admin/antiplag/local-logout", base_url=base).status_code == 404
     login = client.get("/login", base_url=base)
     assert login.location.startswith("https://gitlab.example/oauth/authorize?")
     assert "https%3A%2F%2Fmanytask.example%2Flogin_finish" in login.location
@@ -58,10 +22,10 @@ def test_mirror_oauth_and_live_course_role(mirror, monkeypatch):
         assert "oauth_access_token" not in session["gitlab"]
 
     nav_link = ">Антиплагиат</a>".encode()
-    monkeypatch.setattr(GitLabApi, "is_antiplag_admin", lambda api, user_id: True)
     assert nav_link in client.get("/", base_url=base).data
     assert client.get("/admin/antiplag/section/runs", base_url=base).status_code == 200
-    monkeypatch.setattr(GitLabApi, "is_antiplag_admin", lambda api, user_id: False)
+    no_members = SimpleNamespace(get=lambda user_id, **kwargs: None)
+    monkeypatch.setattr(GroupManager, "get", lambda manager, path, **kwargs: SimpleNamespace(members_all=no_members))
     assert nav_link not in client.get("/", base_url=base).data
     assert client.get("/admin/antiplag/section/runs", base_url=base).status_code == 403
 
@@ -74,3 +38,13 @@ def test_mirror_disables_writes_but_preserves_course(mirror):
     assert client.get("/api/score", headers={"Authorization": "tester"}).status_code == 503
     assert mirror.course.config is not None
     assert mirror.course.googledoc_api is None
+
+
+def test_missing_course_admin_group_is_reported_as_missing(mirror, monkeypatch):
+    def missing_group(manager, path, **kwargs):
+        raise gitlab.GitlabGetError("Not found", response_code=404)
+
+    monkeypatch.setattr(GroupManager, "get", missing_group)
+    with pytest.raises(RuntimeError, match="Unable to find group course/teachers"):
+        mirror.course.gitlab_api._get_group_by_name("course/teachers")
+    assert not mirror.course.gitlab_api.is_course_admin(1)

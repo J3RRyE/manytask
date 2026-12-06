@@ -255,19 +255,3 @@ class Storage:
     def delete_template(self, key: str) -> None:
         with self.connect() as db:
             db.execute("DELETE FROM templates WHERE id=?", (key,))
-
-    def add_session(self, key: str, expires: int) -> None:
-        with self.connect() as db:
-            db.execute("DELETE FROM local_sessions WHERE expires <= ?", (int(datetime.now().timestamp()),))
-            db.execute("INSERT INTO local_sessions VALUES(?,?)", (key, expires))
-
-    def valid_session(self, key: str, timestamp: int) -> bool:
-        with self.connect() as db:
-            return (
-                db.execute("SELECT 1 FROM local_sessions WHERE id=? AND expires>?", (key, timestamp)).fetchone()
-                is not None
-            )
-
-    def revoke_session(self, key: str) -> None:
-        with self.connect() as db:
-            db.execute("DELETE FROM local_sessions WHERE id=?", (key,))
