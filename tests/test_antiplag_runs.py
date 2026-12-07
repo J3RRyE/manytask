@@ -123,9 +123,19 @@ def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(
             "condition": "value == 2",
         },
     )
+    job_id = response.location.rsplit("/", 1)[-1]
+    assert storage.job(job_id).status == "queued"
+    template_error = client.post(
+        "/admin/antiplag/templates",
+        data={"csrf": token, "run_id": job_id, "template_name": "x" * 121},
+    )
+    assert template_error.status_code == 422
+    assert f'name="run_id" value="{job_id}"'.encode() in template_error.data
+    assert b'value="' + b"x" * 121 + b'"' in template_error.data
+    assert b'http-equiv="refresh"' not in template_error.data
     job = execute_next(storage, "run")
+    assert job.id == job_id
     assert job.summary == {"checked": 1, "findings": 1, "skipped": 0, "moss_matches": 0, "moss_failed": 0}
-    assert response.location.endswith(job.id)
     assert b"banned banned" in client.get(response.location).data
     exported = client.get(response.location + "/zip")
     assert exported.status_code == 200
@@ -135,22 +145,26 @@ def test_oauth_dashboard_runs_zip_and_denies_access_after_role_revocation(
     assert client.get(response.location + "/zip").status_code == 403
 
 
-def test_run_without_selected_sources_preserves_multiline_arguments(flask_test_app, antiplag_store):
+@pytest.mark.parametrize("endpoint", ["runs", "templates"])
+def test_run_form_without_selected_sources_preserves_multiline_arguments(flask_test_app, antiplag_store, endpoint):
     client = flask_test_app.test_client()
     token = sign_in(client)
     antiplag_store.save_source(Source("zip", "ZIP", "zip"))
     args = "words=[\r\n    'banned',\r\n]"
 
     response = client.post(
-        "/admin/antiplag/runs",
+        f"/admin/antiplag/{endpoint}",
         data={
             "csrf": token,
-            "title": "Banwords",
+            "title": " Banwords ",
             "mode": "single",
             "preset": "banwords",
             "task": "removed-task",
             "args": args,
             "template_name": "Saved banwords",
+            "condition": "",
+            "left": " True ",
+            "latest": "on",
         },
     )
 
@@ -159,7 +173,12 @@ def test_run_without_selected_sources_preserves_multiline_arguments(flask_test_a
     assert b"words=[\r\n    &#39;banned&#39;,\r\n]</textarea>" in response.data
     assert b'<option value="removed-task" selected>' in response.data
     assert b'name="template_name" value="Saved banwords"' in response.data
+    assert b'name="title" value=" Banwords "' in response.data
+    assert b'name="condition" value=""' in response.data
+    assert b'id="left" value=" True "' in response.data
+    assert b'id="latest" checked' in response.data
     assert not antiplag_store.jobs("run")
+    assert not antiplag_store.templates()
 
 
 @pytest.mark.parametrize(
@@ -220,6 +239,15 @@ def test_shared_templates_are_updated_without_task(flask_test_app, antiplag_stor
     (key,) = storage.templates()
     page = view.get(f"/admin/antiplag/section/runs?template={key}")
     assert f'name="template_id" value="{key}"'.encode() in page.data
+    rejected = view.post(
+        "/admin/antiplag/templates",
+        data={**fields, "args": "pattern=[", "template_name": "After", "template_id": key},
+    )
+    assert rejected.status_code == 422
+    assert f'name="template_id" value="{key}"'.encode() in rejected.data
+    assert b"pattern=[</textarea>" in rejected.data
+    assert b'id="source-zip" checked' in rejected.data
+    assert storage.templates()[key]["title"] == "Before"
     assert (
         view.post(
             "/admin/antiplag/templates",

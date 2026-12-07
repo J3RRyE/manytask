@@ -17,6 +17,10 @@
                 <div class="col-sm-6">
                     <label class="form-label" for="preset">Пресет</label>
                     <select class="form-select" name="preset" id="preset">
+                    {% set selected_preset = initial.get('preset') %}
+                    {% if selected_preset and selected_preset not in presets and selected_preset not in custom | map(attribute='name') | list %}
+                        <option value="{{ selected_preset }}" selected>{{ selected_preset }} (пресет удалён)</option>
+                    {% endif %}
                     {% for key, preset in presets.items() %}
                         <option value="{{ key }}" data-modes="{{ preset.modes|join(',') }}"
                                 data-condition="{{ preset.condition }}"
@@ -53,15 +57,25 @@
                 <input name="task" class="form-control" id="task" value="{{ initial.get('task', '') }}">
                 {% endif %}
             </div>
-            {% if sources %}
+            {% set selected_sources = initial.get('sources', []) %}
+            {% if sources or selected_sources %}
             <fieldset class="mb-3" aria-describedby="run-sources-help">
                 <legend class="fs-6">Источники решений</legend>
                 <div id="run-sources-help" class="form-text mb-1">Выберите хотя бы один источник.</div>
                 {% for source in sources %}
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" name="sources" value="{{ source.id }}"
-                           id="source-{{ source.id }}" {{ 'checked' if source.id in initial.get('sources', []) or (sources|length == 1 and not initial) }}>
+                           id="source-{{ source.id }}" {{ 'checked' if source.id in selected_sources or (sources|length == 1 and not initial) }}>
                     <label class="form-check-label" for="source-{{ source.id }}">{{ source.name }}</label>
+                </div>
+                {% endfor %}
+                {% set available_sources = sources | map(attribute='id') | list %}
+                {% for source_id in selected_sources if source_id not in available_sources %}
+                <div class="form-check">
+                    <label class="form-check-label">
+                        <input class="form-check-input" type="checkbox" name="sources" value="{{ source_id }}" checked>
+                        {{ source_id }} (источник удалён)
+                    </label>
                 </div>
                 {% endfor %}
             </fieldset>

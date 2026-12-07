@@ -37,15 +37,15 @@ def validate_run(spec: RunSpec, scripts: ScriptSnapshot) -> None:
 def run_fields() -> dict[str, Any]:
     form = request.form
     return {
-        "title": form.get("title", "").strip(),
+        "title": form.get("title", ""),
         "preset": form.get("preset"),
         "mode": form.get("mode"),
         "task": form.get("task", ""),
         "sources": list(dict.fromkeys(form.getlist("sources"))),
         "args": form.get("args", ""),
-        "condition": form.get("condition", "").strip() or "value > 0",
-        "left": form.get("left", "").strip() or "True",
-        "right": form.get("right", "").strip() or "True",
+        "condition": form.get("condition", ""),
+        "left": form.get("left", ""),
+        "right": form.get("right", ""),
         "latest": "latest" in form,
     }
 
@@ -53,7 +53,15 @@ def run_fields() -> dict[str, Any]:
 def submitted_run(fields: dict[str, Any]) -> dict[str, Any]:
     if not fields["sources"]:
         raise ValueError("Выберите хотя бы один источник решений.")
-    spec = RunSpec.model_validate(fields)
+    spec = RunSpec.model_validate(
+        {
+            **fields,
+            "title": fields["title"].strip(),
+            "condition": fields["condition"].strip() or "value > 0",
+            "left": fields["left"].strip() or "True",
+            "right": fields["right"].strip() or "True",
+        }
+    )
     sources = {}
     for source_id in spec.sources:
         source = asdict(store().source(source_id))
@@ -86,9 +94,7 @@ def enqueue_run() -> ResponseReturnValue:
     try:
         job_id = store().enqueue_run(submitted_run(fields))
     except (ValueError, SyntaxError, LookupError) as error:
-        flash(str(error), "danger")
-        fields["template_name"] = request.form.get("template_name", "")
-        return render_runs(fields, request.form.get("template_id")), 422
+        return run_form_error(fields, error)
     return redirect(url_for("antiplag.run_detail", job_id=job_id))
 
 
@@ -106,14 +112,17 @@ def output_file(job: QueueJob, name: str) -> Path:
     return store().root / "runs" / job.id / name
 
 
-@bp.get("/runs/<job_id>")
-def run_detail(job_id: str) -> ResponseReturnValue:
-    job = get_run(job_id)
+def render_run_detail(job: QueueJob, **context: Any) -> str:
     offset = max(0, request.args.get("offset", default=0, type=int))
     report = request.args.get("view") == "moss"
     filename = "moss.jsonl" if report else "findings.jsonl"
     rows = read_rows(output_file(job, filename), offset) if job.status == "done" else []
-    return render("runs", "detail", job=job, rows=rows, offset=offset, report=report)
+    return render("runs", "detail", job=job, rows=rows, offset=offset, report=report, **context)
+
+
+@bp.get("/runs/<job_id>")
+def run_detail(job_id: str) -> ResponseReturnValue:
+    return render_run_detail(get_run(job_id))
 
 
 @bp.get("/runs/<job_id>/zip")
@@ -146,21 +155,33 @@ def repeat_run(job_id: str) -> ResponseReturnValue:
     return render_runs(job.payload["spec"])
 
 
+def run_form_error(fields: dict[str, Any], error: Exception) -> ResponseReturnValue:
+    flash(str(error), "danger")
+    initial = {**fields, "template_name": request.form.get("template_name", "")}
+    return render_runs(initial, request.form.get("template_id")), 422
+
+
 @bp.post("/templates")
 def save_template() -> ResponseReturnValue:
+    run_id = request.form.get("run_id")
+    job = get_run(run_id) if run_id else None
+    fields = run_fields()
+    template_name = request.form.get("template_name", "")
     try:
-        run_id = request.form.get("run_id")
-        spec = get_run(run_id).payload["spec"] if run_id else submitted_run(run_fields())["spec"]
-        title = request.form.get("template_name", "").strip()
+        spec = job.payload["spec"] if job else submitted_run(fields)["spec"]
+        title = template_name.strip()
         if not 1 <= len(title) <= 120:
             raise ValueError("Введите имя шаблона до 120 символов")
         template_id = request.form.get("template_id", "")
         if template_id and template_id not in store().templates():
-            abort(404)
+            raise ValueError("Шаблон больше не существует. Можно сохранить параметры как новый шаблон.")
         store().save_template(template_id or uuid4().hex, {**spec, "title": title})
-        flash("Шаблон сохранён", "success")
     except (ValueError, SyntaxError, LookupError) as error:
+        if job is None:
+            return run_form_error(fields, error)
         flash(str(error), "danger")
+        return render_run_detail(job, template_name=template_name), 422
+    flash("Шаблон сохранён", "success")
     return redirect(url_for("antiplag.section", name="runs"))
 
 

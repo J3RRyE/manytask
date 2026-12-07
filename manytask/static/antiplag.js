@@ -7,8 +7,11 @@ const argumentsInput = document.querySelector('#args');
 function updatePreset(changed) {
     const { modes, condition: defaultCondition, parameters: names } = preset.selectedOptions[0].dataset;
     const allowed = modes?.split(',');
+    const selectedMode = mode.value;
     for (const option of mode.options) {
-        option.disabled = Boolean(allowed && !allowed.includes(option.value));
+        option.disabled = Boolean(
+            allowed && !allowed.includes(option.value) && (changed || option.value !== selectedMode)
+        );
     }
     if (mode.selectedOptions[0]?.disabled) {
         mode.value = allowed[0];
@@ -25,4 +28,5 @@ function updatePreset(changed) {
 }
 
 preset?.addEventListener('change', () => updatePreset(true));
+mode?.addEventListener('change', () => updatePreset(false));
 if (preset) updatePreset(false);

@@ -1,6 +1,6 @@
 {% extends "antiplag/base.html" %}
 {% block antiplag_head %}
-{% if job.status in ('queued', 'running') %}<meta http-equiv="refresh" content="5">{% endif %}
+{% if template_name is undefined and job.status in ('queued', 'running') %}<meta http-equiv="refresh" content="5">{% endif %}
 {% endblock %}
 {% block panel %}
 <article aria-labelledby="run">
@@ -34,7 +34,8 @@
         <h3 class="h6">Сохранить запуск как шаблон</h3>
         <form method="post" action="{{ url_for('antiplag.save_template') }}" class="input-group mt-2">
             {{ hidden_csrf() }}<input type="hidden" name="run_id" value="{{ job.id }}">
-            <input class="form-control" aria-label="Имя шаблона" name="template_name" value="{{ job.payload.spec.title }}" required>
+            <input class="form-control" aria-label="Имя шаблона" name="template_name"
+                   value="{{ template_name | default(job.payload.spec.title) }}" maxlength="120" required>
             <button class="btn btn-outline-secondary">Сохранить</button>
         </form>
     </section>
